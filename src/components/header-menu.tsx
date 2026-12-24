@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { signOut } from "@/server/actions/auth";
 import { useSound } from "./sound-provider";
 
-/** Phone header (design-system.md "Header navigation (Step 4)"): Subjects, Settings and Sign out behind "⋯". */
+/** Phone header (design-system.md "Header navigation (Step 4)"): Subjects, Progress, Settings and Sign out behind "⋯". */
 export function HeaderMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -37,6 +37,7 @@ export function HeaderMenu() {
       {open && (
         <ul id={id} className="sticker absolute right-0 top-full z-40 mt-2 flex min-w-44 flex-col p-1">
           <li><Link href="/subjects" className={item} aria-current={pathname === "/subjects" ? "page" : undefined} onClick={() => play("click")}>Subjects</Link></li>
+          <li><Link href="/progress" className={item} aria-current={pathname === "/progress" ? "page" : undefined} onClick={() => play("click")}>Progress</Link></li>
           <li><Link href="/settings" className={item} aria-current={pathname === "/settings" ? "page" : undefined} onClick={() => play("click")}>Settings</Link></li>
           <li>
             <form action={signOut}>
