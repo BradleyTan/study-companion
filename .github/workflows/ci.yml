@@ -26,7 +26,8 @@ jobs:
 
   e2e:
     name: End-to-end (Playwright, demo mode)
-    runs-on: ubuntu-latest
+    # ubuntu-latest is now 26.04, which Playwright 1.56 can't install browsers on. Pinned until Playwright is upgraded.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

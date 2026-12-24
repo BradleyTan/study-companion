@@ -61,5 +61,5 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // The calendar feed is fetched by calendar apps without cookies: no session to refresh there.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|api/calendar/|.*\\.(?:png|svg|jpg|ico|webp)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|sw.js|api/calendar/|api/keep-awake|.*\\.(?:png|svg|jpg|ico|webp)$).*)"],
 };

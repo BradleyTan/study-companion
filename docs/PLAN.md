@@ -173,8 +173,8 @@ Bradley's rule: the app must cost nothing to run. Every service below is on a fr
 | AI: flashcards, quizzes, mindmaps, chat, study notes | **Groq API** (open models `openai/gpt-oss-120b` for quizzes, chat, mindmaps and study notes, `openai/gpt-oss-20b` for flashcards) | Per model, for the whole app: about 1,000 requests and 200,000 tokens a day, 30 requests a minute | Groq returns "rate limited"; the app tries the fallback |
 | AI fallback | **Cloudflare Workers AI** | 10,000 "neurons" a day (roughly 280,000 output tokens on a small Llama model) | App shows "Today's free AI allowance is used up. Try again tomorrow." |
 | Embeddings for ask-your-notes | Supabase Edge Function with built-in `gte-small` | Inside Supabase's 500,000 function calls a month | Chat falls back to keyword search |
-| Database, sign-in, file storage | **Supabase Free** | 500 MB database, 1 GB files, 5 GB transfer a month, 50,000 monthly users. Paused after 7 days without activity (one click to wake) | Writes are blocked until space is freed; never billed |
-| Hosting | **Vercel Hobby** | Free for personal, non-commercial projects | If StudyNest ever charges students, it needs a paid plan (or another free host) |
+| Database, sign-in, file storage | **Supabase Free** | 500 MB database, 1 GB files, 5 GB transfer a month, 50,000 monthly users. Paused after 7 days without activity (one click to wake); a daily Vercel cron (`/api/keep-awake`, needs `CRON_SECRET`) keeps it awake | Writes are blocked until space is freed; never billed |
+| Hosting | **Vercel Hobby** | Free for personal, non-commercial projects; cron jobs at most once a day | If StudyNest ever charges students, it needs a paid plan (or another free host) |
 | Read-aloud | Browser's built-in voices (Web Speech API) | Unlimited | — |
 | Calendar | Private .ics feed served by the app (no Google API) | Unlimited | — |
 | Sounds | Generated in the browser | Unlimited | — |
