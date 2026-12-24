@@ -122,20 +122,22 @@ export function demoRepo(userId: string): Repo {
       return [...store.subjects.values()]
         .filter((s) => s.userId === userId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map((s) => ({ ...strip(s), ...counts(s.id) }));
+        .map((s) => ({ ...strip(s), examDate: s.examDate ?? null, ...counts(s.id) }));
     },
     async getSubject(id) {
       const s = own(store.subjects.get(id));
-      return s ? { ...strip(s), ...counts(s.id) } : null;
+      return s ? { ...strip(s), examDate: s.examDate ?? null, ...counts(s.id) } : null;
     },
     async createSubject(input) {
-      const s = { id: crypto.randomUUID(), userId, createdAt: now(), ...input };
+      const s = { id: crypto.randomUUID(), userId, createdAt: now(), name: input.name, colour: input.colour, emoji: input.emoji, examDate: input.examDate ?? null };
       store.subjects.set(s.id, s);
       return { ...strip(s), noteCount: 0, sourceCount: 0 };
     },
     async updateSubject(id, input) {
       const s = own(store.subjects.get(id));
-      if (s) Object.assign(s, input);
+      if (!s) return;
+      Object.assign(s, { name: input.name, colour: input.colour, emoji: input.emoji });
+      if (input.examDate !== undefined) s.examDate = input.examDate;
     },
     async deleteSubject(id) {
       if (!own(store.subjects.get(id))) return;
@@ -321,6 +323,9 @@ export function demoRepo(userId: string): Repo {
 
     async countReviewsSince(sinceIso) {
       return [...store.reviews.values()].filter((r) => r.userId === userId && r.reviewedAt >= sinceIso).length;
+    },
+    async listReviewTimes(sinceIso) {
+      return [...store.reviews.values()].filter((r) => r.userId === userId && r.reviewedAt >= sinceIso).map((r) => r.reviewedAt).sort();
     },
 
     async getMindmap(subjectId) {
@@ -593,6 +598,9 @@ export function demoRepo(userId: string): Repo {
         .filter((x) => x.userId === userId && x.endedAt >= endedSince)
         .sort((a, b) => a.endedAt.localeCompare(b.endedAt))
         .map(strip);
+    },
+    async listFocusTimes(sinceIso) {
+      return [...store.studySessions.values()].filter((x) => x.userId === userId && x.kind === "focus" && x.endedAt >= sinceIso).map((x) => x.endedAt).sort();
     },
 
     // ---- Step 4 part 2: timetable and calendar link ----

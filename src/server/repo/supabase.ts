@@ -26,6 +26,7 @@ const toSubject = (r: Row): Subject => ({
   name: r.name as string,
   colour: r.colour as SubjectColour,
   emoji: r.emoji as string,
+  examDate: (r.exam_date as string | null | undefined) ?? null,
   createdAt: r.created_at as string,
   noteCount: ((r.notes as { count: number }[] | undefined)?.[0]?.count) ?? 0,
   sourceCount: ((r.sources as { count: number }[] | undefined)?.[0]?.count) ?? 0,
@@ -303,7 +304,21 @@ export async function supabaseCalendarFeed(admin: SupabaseClient, hash: string):
 }
 
 const CHUNK_COLS = "id, subject_id, note_id, source_id, ordinal, page, text, content_hash";
-const SUBJECT_COLS = "id, name, colour, emoji, created_at, notes(count), sources(count)";
+/** Most rows a timestamp list reads (50 pages of 1000): plenty for a 400-day streak. */
+const TIMES_MAX_PAGES = 50;
+/** Reads one timestamp column page by page (PostgREST returns at most 1000 rows a request). */
+async function pagedTimes(page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>, col: string, what: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let p = 0; p < TIMES_MAX_PAGES; p++) {
+    const { data, error } = await page(p * 1000, p * 1000 + 999);
+    fail(error, what);
+    for (const r of data ?? []) out.push(r[col] as string);
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
+const SUBJECT_COLS = "id, name, colour, emoji, exam_date, created_at, notes(count), sources(count)";
 
 /**
  * `db` is a user-scoped client (publishable key + the student's session), so RLS applies.
@@ -366,12 +381,15 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       return data ? toSubject(data) : null;
     },
     async createSubject(input) {
-      const { data, error } = await db.from("subjects").insert({ ...input, user_id: userId }).select(SUBJECT_COLS).single();
+      const row = { name: input.name, colour: input.colour, emoji: input.emoji, exam_date: input.examDate ?? null, user_id: userId };
+      const { data, error } = await db.from("subjects").insert(row).select(SUBJECT_COLS).single();
       fail(error, "createSubject");
       return toSubject(data);
     },
     async updateSubject(id, input) {
-      const { error } = await db.from("subjects").update(input).eq("id", id);
+      const row: Row = { name: input.name, colour: input.colour, emoji: input.emoji };
+      if (input.examDate !== undefined) row.exam_date = input.examDate;
+      const { error } = await db.from("subjects").update(row).eq("id", id);
       fail(error, "updateSubject");
     },
     async deleteSubject(id) {
@@ -584,6 +602,9 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       const { count, error } = await db.from("card_reviews").select("id", { count: "exact", head: true }).gte("reviewed_at", sinceIso);
       fail(error, "countReviewsSince");
       return count ?? 0;
+    },
+    async listReviewTimes(sinceIso) {
+      return pagedTimes((from, to) => db.from("card_reviews").select("reviewed_at").gte("reviewed_at", sinceIso).order("reviewed_at").order("id").range(from, to), "reviewed_at", "listReviewTimes");
     },
 
     async getMindmap(subjectId) {
@@ -918,6 +939,9 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       const { data, error } = await db.from("study_sessions").select(STUDY_COLS).gte("ended_at", endedSince).order("ended_at").order("id").limit(1000);
       fail(error, "listStudySessions");
       return (data ?? []).map(toStudySession);
+    },
+    async listFocusTimes(sinceIso) {
+      return pagedTimes((from, to) => db.from("study_sessions").select("ended_at").eq("kind", "focus").gte("ended_at", sinceIso).order("ended_at").order("id").range(from, to), "ended_at", "listFocusTimes");
     },
 
     // ---- Step 4 part 2: timetable and calendar link ----
