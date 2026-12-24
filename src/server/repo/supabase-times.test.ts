@@ -44,3 +44,18 @@ describe("supabase timestamp reads (streak)", () => {
     });
   }
 });
+
+describe("supabase hasWrittenNote (progress)", () => {
+  it("selects only the id, at most one row, never the note text", async () => {
+    const asked: { select?: string; or?: string; limit?: number; eq?: [string, string] } = {};
+    const b = {
+      select: (c: string) => { asked.select = c; return b; },
+      eq: (c: string, v: string) => { asked.eq = [c, v]; return b; },
+      or: (f: string) => { asked.or = f; return b; },
+      limit: (n: number) => { asked.limit = n; return Promise.resolve({ data: [{ id: "n1" }], error: null }); },
+    };
+    const db = { from: (t: string) => { expect(t).toBe("notes"); return b; } } as unknown as SupabaseClient;
+    expect(await supabaseRepo(db, "u1", () => db).hasWrittenNote("s1")).toBe(true);
+    expect(asked).toEqual({ select: "id", eq: ["subject_id", "s1"], or: "title.neq.,content_text.neq.", limit: 1 });
+  });
+});

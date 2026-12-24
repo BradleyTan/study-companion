@@ -405,6 +405,13 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       fail(error, "listNotes");
       return (data ?? []).map(toNoteSummary);
     },
+    async hasWrittenNote(subjectId) {
+      // At most one id comes back: the progress page asks this for every subject, so it must not
+      // pull every note's text (up to 500 notes of 200,000 characters each per subject).
+      const { data, error } = await db.from("notes").select("id").eq("subject_id", subjectId).or("title.neq.,content_text.neq.").limit(1);
+      fail(error, "hasWrittenNote");
+      return (data ?? []).length > 0;
+    },
     async getNote(id) {
       const { data, error } = await db.from("notes").select("*").eq("id", id).maybeSingle();
       fail(error, "getNote");

@@ -161,6 +161,9 @@ export function demoRepo(userId: string): Repo {
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map(({ id, subjectId, title, preview, updatedAt, contentText }) => ({ id, subjectId, title, preview, updatedAt, chars: title.length + contentText.length }));
     },
+    async hasWrittenNote(subjectId) {
+      return [...store.notes.values()].some((n) => n.userId === userId && n.subjectId === subjectId && (n.title.length > 0 || n.contentText.length > 0));
+    },
     async getNote(id) {
       const n = own(store.notes.get(id));
       return n ? strip(n) : null;

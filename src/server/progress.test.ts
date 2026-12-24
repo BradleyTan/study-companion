@@ -56,6 +56,20 @@ describe("timestamp reads", () => {
   });
 });
 
+describe("hasWrittenNote (progress: reads no note text)", () => {
+  it("is false for no notes or an empty note, true once a note has a title or text, and only for own subjects", async () => {
+    const s = await repo.createSubject({ name: "Bio", colour: "mint", emoji: "🧬" });
+    expect(await repo.hasWrittenNote(s.id)).toBe(false);
+    const n = await repo.createNote(s.id);
+    expect(await repo.hasWrittenNote(s.id)).toBe(false);
+    await repo.updateNote(n.id, { title: "", contentJson: {}, contentText: "Mitochondria" });
+    expect(await repo.hasWrittenNote(s.id)).toBe(true);
+    await repo.updateNote(n.id, { title: "Cells", contentJson: {}, contentText: "" });
+    expect(await repo.hasWrittenNote(s.id)).toBe(true);
+    expect(await demoRepo(crypto.randomUUID()).hasWrittenNote(s.id)).toBe(false);
+  });
+});
+
 describe("progressView", () => {
   it("brand new: no subjects, empty sections", async () => {
     const v = await progressView(repo, NOW);

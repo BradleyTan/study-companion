@@ -315,6 +315,8 @@ export interface Repo {
   deleteSubject(id: string): Promise<void>;
 
   listNotes(subjectId: string): Promise<NoteSummary[]>;
+  /** Phase 2 (progress): whether the subject has a note with any title or text. Reads no note text. */
+  hasWrittenNote(subjectId: string): Promise<boolean>;
   getNote(id: string): Promise<Note | null>;
   createNote(subjectId: string): Promise<{ id: string }>;
   updateNote(id: string, input: { title: string; contentJson: Record<string, unknown>; contentText: string }): Promise<{ updatedAt: string }>;

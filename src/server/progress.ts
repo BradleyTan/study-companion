@@ -12,7 +12,7 @@ import type { SubjectColour } from "@/lib/subjects";
 import { dayOf, instantOf, isoOf, localOf, weekStartOf } from "@/lib/timetable/dates";
 import { occurrences } from "@/lib/timetable/slots";
 import { toSchedule } from "./cards";
-import type { Flashcard, NoteSummary, QuizAttempt, Repo, Source, StudySession, TimetableSlot, WeakTopic } from "./repo/types";
+import type { Flashcard, QuizAttempt, Repo, Source, StudySession, TimetableSlot, WeakTopic } from "./repo/types";
 
 export type Section<T> = { ok: true; data: T } | { ok: false };
 
@@ -91,7 +91,7 @@ export async function progressView(repo: Repo, now: number): Promise<ProgressVie
     safe(repo.listSlots()),
     perSubject<QuizAttempt[]>((id) => repo.listAttempts({ subjectId: id })),
     perSubject<WeakTopic[]>((id) => repo.listWeakTopics(id)),
-    perSubject<NoteSummary[]>((id) => repo.listNotes(id)),
+    perSubject<boolean>((id) => repo.hasWrittenNote(id)),
     perSubject<Source[]>((id) => repo.listSources(id)),
   ]);
 
@@ -122,7 +122,7 @@ export async function progressView(repo: Repo, now: number): Promise<ProgressVie
         cardCount: cards.filter((c) => c.subjectId === s.id).length,
         weak: sortOpen((weak.get(s.id) ?? []).filter((w) => !w.clearedAt)).map((w) => ({ id: w.id, topic: w.topic, missCount: w.missCount })),
         daysSinceQuiz: newest ? today - dayOf(keyOf(newest)) : null,
-        hasSources: (notes.get(s.id) ?? []).some((n) => n.chars > 0) || (files.get(s.id) ?? []).some((f) => f.extractStatus === "ready"),
+        hasSources: notes.get(s.id) === true || (files.get(s.id) ?? []).some((f) => f.extractStatus === "ready"),
         weekFocusMin: Math.floor((weekFocus.get(s.id) ?? 0) / 60),
         studyBlocksLeft: blocks,
       };
