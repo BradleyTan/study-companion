@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24 · Daily keep-awake ping for Supabase
+- **Why:** Supabase pauses Free projects after about a week with too few database requests, which took the live site offline. A free daily Vercel cron (`vercel.json`, 03:17 UTC, Hobby allows one a day) calls `/api/keep-awake`, which makes three tiny real Data API requests (head-only row counts on `profiles`, `subjects`, `notes`; no rows returned, nothing written).
+- **Security:** the route answers only requests carrying `Authorization: Bearer $CRON_SECRET` (set in Vercel, production only; Vercel sends it with cron calls), compared in constant time; everything else gets 401 with no database request. Not cached, `noindex`, skipped by the proxy.
+- **Tests:** `src/server/keep-awake.test.ts`.
+
 ## 2026-10-28 · Security upgrade: next 16.4.3, zod 4.6.7
 - `next` 16.4.0 → 16.4.3 (and `eslint-config-next`): fixes GHSA-2464-fhr4-w9xw, GHSA-p3m5-59mp-jv5r, GHSA-673q-mjm6-r5xr (critical).
 - `zod` ^4.6.5 → ^4.6.7: fixes GHSA-mrhx-c7xc-m3w5 (high).
