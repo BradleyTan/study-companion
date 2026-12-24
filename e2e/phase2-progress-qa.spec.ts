@@ -117,6 +117,7 @@ test("9+ subjects: Other segment, Show all, +n more exams, exam-day and tomorrow
 test("dark mode + reduced motion: no tilt or bar growth, axe clean, 375 px no sideways scroll", async ({ page, isMobile }) => {
   test.slow();
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  if (isMobile) await page.setViewportSize({ width: 375, height: 812 }); // Pixel 7 is 412 px; the spec says 375
   await seed(page);
   const card = page.getByRole("region", { name: "Next exams" }).getByRole("article").first();
   expect(await card.evaluate((el) => getComputedStyle(el).rotate)).toMatch(/^(none|0deg)$/);
@@ -240,4 +241,35 @@ test("focus mode: exam cards lose their tilt while a focus round runs", async ({
   await expect(page.locator("html[data-focus-mode]")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect.poll(() => card.evaluate((el) => getComputedStyle(el).rotate)).toMatch(/^(none|0deg)$/);
+});
+
+test("exam date dialog: keyboard open and focus return, out-of-range date, past-date hint, Remove date", async ({ page, isMobile }) => {
+  test.skip(isMobile, "keyboard");
+  await startDemo(page);
+  await createSubject(page, "Bio");
+  await page.getByRole("link", { name: /Bio/ }).click();
+  const btn = page.getByRole("button", { name: "Add an exam date for Bio" });
+  await btn.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Exam date (optional)")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(btn).toBeFocused();
+  // Before 2000: the inline error. A past date: the neutral hint, then "Exam done" on the header.
+  await btn.click();
+  const d = page.getByRole("dialog", { name: "Edit subject" });
+  await d.getByLabel("Exam date (optional)").fill("1999-05-05");
+  await d.getByRole("button", { name: "Save changes" }).click();
+  await expect(d.getByRole("alert")).toHaveText("That doesn't look like a date. Try again or leave it empty.");
+  await d.getByLabel("Exam date (optional)").fill(iso(Date.now() - 3 * DAY));
+  await expect(d.getByText("That date has passed, so it'll show as done.")).toBeVisible();
+  await d.getByRole("button", { name: "Save changes" }).click();
+  await expect(d).toBeHidden();
+  const chip = page.getByRole("button", { name: /^Exam done, / });
+  await expect(chip).toBeVisible();
+  await chip.click();
+  await d.getByRole("button", { name: "Remove date" }).click();
+  await expect(d.getByLabel("Exam date (optional)")).toBeFocused();
+  await expect(d.getByLabel("Exam date (optional)")).toHaveValue("");
+  await d.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("button", { name: "Add an exam date for Bio" })).toBeVisible();
 });
