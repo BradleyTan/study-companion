@@ -306,7 +306,11 @@ export async function supabaseCalendarFeed(admin: SupabaseClient, hash: string):
 const CHUNK_COLS = "id, subject_id, note_id, source_id, ordinal, page, text, content_hash";
 /** Most rows a timestamp list reads (50 pages of 1000): plenty for a 400-day streak. */
 const TIMES_MAX_PAGES = 50;
-/** Reads one timestamp column page by page (PostgREST returns at most 1000 rows a request). */
+/**
+ * Reads one timestamp column page by page (PostgREST returns at most 1000 rows a request). `page`
+ * must read newest first, so a capped read drops the oldest rows (never today's); the list is
+ * returned oldest first.
+ */
 async function pagedTimes(page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>, col: string, what: string): Promise<string[]> {
   const out: string[] = [];
   for (let p = 0; p < TIMES_MAX_PAGES; p++) {
@@ -315,7 +319,7 @@ async function pagedTimes(page: (from: number, to: number) => PromiseLike<{ data
     for (const r of data ?? []) out.push(r[col] as string);
     if (!data || data.length < 1000) break;
   }
-  return out;
+  return out.reverse();
 }
 
 const SUBJECT_COLS = "id, name, colour, emoji, exam_date, created_at, notes(count), sources(count)";
@@ -604,7 +608,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       return count ?? 0;
     },
     async listReviewTimes(sinceIso) {
-      return pagedTimes((from, to) => db.from("card_reviews").select("reviewed_at").gte("reviewed_at", sinceIso).order("reviewed_at").order("id").range(from, to), "reviewed_at", "listReviewTimes");
+      return pagedTimes((from, to) => db.from("card_reviews").select("reviewed_at").gte("reviewed_at", sinceIso).order("reviewed_at", { ascending: false }).order("id", { ascending: false }).range(from, to), "reviewed_at", "listReviewTimes");
     },
 
     async getMindmap(subjectId) {
@@ -941,7 +945,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       return (data ?? []).map(toStudySession);
     },
     async listFocusTimes(sinceIso) {
-      return pagedTimes((from, to) => db.from("study_sessions").select("ended_at").eq("kind", "focus").gte("ended_at", sinceIso).order("ended_at").order("id").range(from, to), "ended_at", "listFocusTimes");
+      return pagedTimes((from, to) => db.from("study_sessions").select("ended_at").eq("kind", "focus").gte("ended_at", sinceIso).order("ended_at", { ascending: false }).order("id", { ascending: false }).range(from, to), "ended_at", "listFocusTimes");
     },
 
     // ---- Step 4 part 2: timetable and calendar link ----
