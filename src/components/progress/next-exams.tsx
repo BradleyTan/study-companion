@@ -102,7 +102,7 @@ export function NextExams({ exams, subjects, todayKey }: { exams: Section<ExamsV
   return (
     <section aria-labelledby="exams-h" className="flex flex-col gap-3">
       <h2 id="exams-h" className="text-xl font-bold">{PROGRESS_COPY.nextExams}</h2>
-      <ul id={moreId} className="grid grid-cols-1 gap-5 pt-2 sm:grid-cols-2 min-[900px]:grid-cols-3" role="list">
+      <ul id={moreId} className="grid grid-cols-1 gap-5 pt-2 min-[640px]:grid-cols-2 min-[900px]:grid-cols-3" role="list">
         {shown.map((c, i) => {
           const s = byId.get(c.subjectId);
           if (!s) return null;
