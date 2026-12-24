@@ -8,6 +8,7 @@
 - **Header:** nav links are slightly narrower between 640 and 1023 px so the extra link fits without sideways scrolling.
 - **Database:** no migration (`subjects.exam_date` already existed). New repo reads `listReviewTimes`, `listFocusTimes` (timestamps only).
 - **Tests:** `src/lib/progress/progress.test.ts`, `src/server/progress.test.ts`, `src/lib/validation.test.ts`; e2e `e2e/phase2-progress.spec.ts`.
+- **QA (PASS, `docs/qa/progress.md`):** streak timestamp reads go newest first, so the 50-page cap can never drop today; Next exams shows 3 columns from 900 px; no "You're on track" on an exam card whose suggestions lost out to the 5-suggestion cap; time-zone tests (Auckland, Los Angeles); e2e `e2e/phase2-progress-qa.spec.ts`.
 
 ## 2026-12-24 · Daily keep-awake ping for Supabase
 - **Why:** Supabase pauses Free projects after about a week with too few database requests, which took the live site offline. A free daily Vercel cron (`vercel.json`, 03:17 UTC, Hobby allows one a day) calls `/api/keep-awake`, which makes three tiny real Data API requests (head-only row counts on `profiles`, `subjects`, `notes`; no rows returned, nothing written).
