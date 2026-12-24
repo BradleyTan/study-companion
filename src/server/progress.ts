@@ -4,7 +4,7 @@ import "server-only";
 // the sections that depend on it ("We couldn't load this part.").
 import { quizTrend, type QuizTrend } from "@/lib/progress/quiz-trend";
 import { streak, STREAK_LOOKBACK_DAYS, type Streak } from "@/lib/progress/streak";
-import { examCandidates, suggest, type SuggestSubject, type Suggestion } from "@/lib/progress/suggest";
+import { examCandidates, rulesFor, suggest, type SuggestSubject, type Suggestion } from "@/lib/progress/suggest";
 import { weekStats, type FocusEntry, type WeekStats } from "@/lib/progress/week";
 import { sortOpen } from "@/lib/quiz/weak";
 import { dueBySubject, localDayBounds, newAllowanceLeft, safeTimeZone } from "@/lib/srs/due";
@@ -18,7 +18,12 @@ export type Section<T> = { ok: true; data: T } | { ok: false };
 
 export type ProgressSubject = { id: string; name: string; colour: SubjectColour; emoji: string; examDate: string | null };
 
-export type ExamCard = { subjectId: string; examDate: string; days: number; suggestions: Suggestion[] };
+export type ExamCard = {
+  subjectId: string; examDate: string; days: number; suggestions: Suggestion[];
+  /** How many rules fire for the subject. A card can show none when the 5-suggestion cap is reached,
+   *  and then it must not say "You're on track" (QA, docs/qa/progress.md). */
+  fired: number;
+};
 export type ExamsView =
   | { mode: "exam"; cards: ExamCard[] }
   | { mode: "ideas"; suggestions: Suggestion[] };
@@ -104,7 +109,7 @@ export async function progressView(repo: Repo, now: number): Promise<ProgressVie
     const due = dueInfo(cards, introduced).bySubject;
     const weekFocus = new Map<string, number>();
     for (const s of focus(sessions)) {
-      if (s.subjectId && s.endedAt >= weekStartIso) weekFocus.set(s.subjectId, (weekFocus.get(s.subjectId) ?? 0) + s.focusedSec);
+      if (s.subjectId && Date.parse(s.endedAt) >= Date.parse(weekStartIso)) weekFocus.set(s.subjectId, (weekFocus.get(s.subjectId) ?? 0) + s.focusedSec);
     }
     const input: SuggestSubject[] = subjects.map((s) => {
       const newest = (attempts.get(s.id) ?? []).filter(finished).map((a) => a.finishedAt!).sort().at(-1);
@@ -129,6 +134,7 @@ export async function progressView(repo: Repo, now: number): Promise<ProgressVie
       cards: examCandidates(input).map((s) => ({
         subjectId: s.id, examDate: subjects.find((x) => x.id === s.id)!.examDate!, days: s.days!,
         suggestions: result.suggestions.filter((x) => x.subjectId === s.id),
+        fired: rulesFor(s, "exam").length,
       })),
     };
   });
@@ -138,7 +144,7 @@ export async function progressView(repo: Repo, now: number): Promise<ProgressVie
     const days = new Set<string>();
     for (const t of focusTimes) if (Date.parse(t) <= now) days.add(keyOf(t));
     for (const t of reviewTimes) days.add(keyOf(t));
-    for (const list of attempts.values()) for (const a of list) if (finished(a) && a.finishedAt! >= streakSince) days.add(keyOf(a.finishedAt!));
+    for (const list of attempts.values()) for (const a of list) if (finished(a) && Date.parse(a.finishedAt!) >= Date.parse(streakSince)) days.add(keyOf(a.finishedAt!));
     return streak(days, todayKey, weekStart);
   });
 

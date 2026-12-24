@@ -124,7 +124,7 @@ export function NextExams({ exams, subjects, todayKey }: { exams: Section<ExamsV
                   <ol className="-mx-1">
                     {c.suggestions.map((x) => <SuggestionRow key={x.rule} s={x} />)}
                   </ol>
-                ) : c.days > 0 && (
+                ) : c.days > 0 && c.fired === 0 && (
                   <p className="text-ink-soft">{onTrack(s.name)}</p>
                 )}
               </article>

@@ -101,3 +101,61 @@ describe("progressView", () => {
     expect(v.streak.ok).toBe(true);
   });
 });
+
+// QA (docs/qa/progress.md): day boundaries follow profiles.timezone, not UTC or the server clock.
+describe("progressView in a non-UTC time zone", () => {
+  const session = async (subjectId: string, endedAt: string, min: number) => repo.addStudySession({
+    subjectId, kind: "focus", plannedSec: min * 60, focusedSec: min * 60, completed: true,
+    startedAt: new Date(Date.parse(endedAt) - min * 60_000).toISOString(), endedAt, clientKey: crypto.randomUUID(),
+  });
+
+  it("Auckland (UTC+13): today, the week, the streak and the exam day are local", async () => {
+    await repo.updateProfile({ timezone: "Pacific/Auckland", weekStart: "mon" });
+    // 12:00 UTC on Thu 24 Dec is 01:00 on Fri 25 Dec in Auckland.
+    const bio = await repo.createSubject({ name: "Biology", colour: "mint", emoji: "🧬", examDate: "2026-12-25" });
+    await session(bio.id, "2026-12-24T10:30:00Z", 20); // 23:30 Thu 24 Dec local: yesterday
+    await session(bio.id, "2026-12-20T11:30:00Z", 30); // 00:30 Mon 21 Dec local: this week
+    await session(bio.id, "2026-12-20T10:30:00Z", 40); // 23:30 Sun 20 Dec local: last week
+    const v = await progressView(repo, NOW);
+    expect(v.todayKey).toBe("2026-12-25");
+    expect(v.streak).toMatchObject({ ok: true, data: { current: 1, activeToday: false } });
+    if (!v.chart.ok) throw new Error("chart failed");
+    expect(v.chart.data.days[0].key).toBe("2026-12-21");
+    expect(v.chart.data.days[0].thisSec).toBe(30 * 60);
+    expect(v.chart.data.days[3].thisSec).toBe(20 * 60); // Thursday
+    expect(v.chart.data.lastTotalSec).toBe(40 * 60);
+    if (!v.exams.ok || v.exams.data.mode !== "exam") throw new Error("expected exam mode");
+    expect(v.exams.data.cards[0].days).toBe(0); // exam day locally, though UTC still says tomorrow
+  });
+
+  it("Los Angeles (UTC−8) with Sunday weeks: still the day before in UTC terms", async () => {
+    await repo.updateProfile({ timezone: "America/Los_Angeles", weekStart: "sun" });
+    const now = Date.parse("2026-12-24T06:00:00Z"); // 22:00 Wed 23 Dec local
+    const bio = await repo.createSubject({ name: "Biology", colour: "mint", emoji: "🧬", examDate: "2026-12-24" });
+    await session(bio.id, "2026-12-24T05:00:00Z", 25); // 21:00 Wed local: today
+    await session(bio.id, "2026-12-20T09:00:00Z", 15); // 01:00 Sun 20 Dec local: this week (Sunday start)
+    const v = await progressView(repo, now);
+    expect(v.todayKey).toBe("2026-12-23");
+    expect(v.streak).toMatchObject({ ok: true, data: { current: 1, activeToday: true } });
+    if (!v.chart.ok) throw new Error("chart failed");
+    expect(v.chart.data.days.map((d) => d.key)[0]).toBe("2026-12-20");
+    expect(v.chart.data.thisSoFarSec).toBe(40 * 60);
+    if (!v.exams.ok || v.exams.data.mode !== "exam") throw new Error("expected exam mode");
+    expect(v.exams.data.cards[0].days).toBe(1);
+  });
+});
+
+describe("Next exams cards past the 5-suggestion cap (QA)", () => {
+  it("a card whose rules fired but weren't picked doesn't claim the student is on track", async () => {
+    const day = (n: number) => new Date(NOW + n * DAY).toISOString().slice(0, 10);
+    const names = ["A", "B", "C", "D", "E", "F"];
+    // No notes anywhere: every subject fires R4 and R5b; round-robin picks only five in all.
+    for (const [i, name] of names.entries()) await repo.createSubject({ name, colour: "mint", emoji: "🧬", examDate: day(i + 2) });
+    const v = await progressView(repo, NOW);
+    if (!v.exams.ok || v.exams.data.mode !== "exam") throw new Error("expected exam mode");
+    const last = v.exams.data.cards[5];
+    expect(last.suggestions).toEqual([]);
+    expect(last.fired).toBeGreaterThan(0);
+    expect(v.exams.data.cards[0].fired).toBe(2);
+  });
+});
