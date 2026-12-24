@@ -51,8 +51,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             <NavLink href="/timetable" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Timetable</NavLink>
             <TimerChip />
             <NavLink href="/timetable" className="btn btn-sm icon-btn min-h-11 sm:hidden" label="Timetable"><CalendarIcon /></NavLink>
-            <NavLink href="/settings" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Settings</NavLink>
-            <div className="hidden sm:block"><SignOutButton /></div>
+            <NavLink href="/settings" className="btn btn-ghost btn-sm hidden px-3 lg:inline-flex">Settings</NavLink>
+            <div className="hidden lg:block"><SignOutButton /></div>
             <HeaderMenu />
           </div>
         </nav>

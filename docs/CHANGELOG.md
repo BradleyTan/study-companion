@@ -5,7 +5,7 @@
 - **Exam date:** optional field in the subject dialog (live countdown preview, "Remove date", past dates allowed). Countdown chip on subject stickers and the subject header ("12 days to go", "Tomorrow", "Today — good luck!", "Exam done ✓" on the header for 14 days); "+ Exam date" on the subject header opens the dialog at the date field.
 - **Study suggestions:** fixed rules, no AI and no cost (`src/lib/progress/suggest.ts`): review due cards, practise a weak topic, take a quiz, plan study blocks, make flashcards, add notes; exam-day warm-up. Up to 3 per subject, 5 in all, picked round-robin.
 - **Weak topics:** `?practise=<id>` opens Make a quiz on that topic (or scrolls to it when the quiz quota is used up).
-- **Header:** nav links are slightly narrower between 640 and 1023 px so the extra link fits without sideways scrolling.
+- **Header:** "Progress" sits after Subjects. Between 640 and 1023 px, Settings and Sign out move into the Menu (⋯) so the header never scrolls sideways (CI fonts overflowed it by 37 px at 640 px).
 - **Database:** no migration (`subjects.exam_date` already existed). New repo reads `listReviewTimes`, `listFocusTimes` (timestamps only).
 - **Tests:** `src/lib/progress/progress.test.ts`, `src/server/progress.test.ts`, `src/lib/validation.test.ts`; e2e `e2e/phase2-progress.spec.ts`.
 - **QA (PASS, `docs/qa/progress.md`):** streak timestamp reads go newest first, so the 50-page cap can never drop today; Next exams shows 3 columns from 900 px; no "You're on track" on an exam card whose suggestions lost out to the 5-suggestion cap; time-zone tests (Auckland, Los Angeles); e2e `e2e/phase2-progress-qa.spec.ts`.
