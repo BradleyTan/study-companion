@@ -51,7 +51,7 @@ describe("timestamp reads", () => {
     for (const d of [3, 1, 10]) await repo.addCardReview({ flashcardId: card.id, subjectId: s.id, rating: 3, prevState: 0, reviewedAt: at(d), clientKey: null, srs: newSrs(new Date(NOW)) });
     expect(await repo.listReviewTimes(at(5))).toEqual([at(3), at(1)]);
     await focus(s.id, 2, 25);
-    await repo.addStudySession({ subjectId: null, kind: "short", plannedSec: 300, focusedSec: 300, completed: true, startedAt: at(1, 9), endedAt: at(1), clientKey: crypto.randomUUID() });
+    await repo.addStudySession({ subjectId: null, kind: "short_break", plannedSec: 300, focusedSec: 300, completed: true, startedAt: at(1, 9), endedAt: at(1), clientKey: crypto.randomUUID() });
     expect(await repo.listFocusTimes(at(5))).toEqual([at(2)]);
   });
 });
