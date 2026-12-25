@@ -18,6 +18,7 @@ import { ProgressBar } from "../ui/progress-bar";
 import { QuotaChip } from "../ui/quota-chip";
 import { PageRangeFields } from "../ui/page-range-fields";
 import { CardEditor } from "./card-editor";
+import { fileRowLine } from "@/lib/scan/run";
 
 export type MakePreset = { type: "note" | "file"; id: string };
 type FileOption = MakeOptions["files"][number];
@@ -344,8 +345,7 @@ export function MakeFlashcardsDialog({ subjectId, subjectName, open, onClose, pr
               <div>
                 <h3 className="font-bold">Lecture files</h3>
                 <ul className="flex flex-col">
-                  {opts.files.map((f) => sourceRow("file", f.id, f.name, `${f.pageCount ?? 0} ${f.kind === "pptx" ? "slides" : "pages"}`,
-                    f.status === "ready" ? null : f.status === "pending" || f.status === "reading" ? "Still reading text…" : "No text found"))}
+                  {opts.files.map((f) => { const line = fileRowLine(f); return sourceRow("file", f.id, f.name, line.sub, line.disabled); })}
                 </ul>
               </div>
             )}

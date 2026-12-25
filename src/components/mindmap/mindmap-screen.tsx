@@ -22,7 +22,7 @@ import { MindmapCanvas } from "./mindmap-canvas";
 import { MindmapOutline } from "./outline";
 import { PassagePanel, type PanelNode } from "./passage-panel";
 
-export type SourceOption = { id: string; kind: "note" | "file"; title: string; chars: number };
+export type SourceOption = { id: string; kind: "note" | "file"; title: string; chars: number; sub?: string };
 type Problem = Exclude<MindmapResult["status"], "made">;
 type Save = "idle" | "saving" | "saved" | "error";
 
@@ -390,7 +390,10 @@ export function MindmapScreen({ subject, initial, quota: initialQuota, options, 
                 <input type="checkbox" className="h-5 w-5 accent-[var(--ink)]" checked={selected.has(o.id)}
                   onChange={() => { play("click"); setSelected((s) => { const n = new Set(s); if (n.has(o.id)) n.delete(o.id); else n.add(o.id); return n; }); }} />
                 <span aria-hidden="true">{o.kind === "note" ? "📝" : "📄"}</span>
-                <span className="min-w-0 flex-1 truncate font-bold">{o.title}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-bold">{o.title}</span>
+                  {o.sub && <span className="text-sm text-ink-soft">{o.sub}</span>}
+                </span>
               </label>
             ))}
           </fieldset>

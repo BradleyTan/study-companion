@@ -29,10 +29,17 @@ export function SourceQuote({ quote, source, newTab = false, compact = false }: 
         ) : (
           <span className="text-sm">
             From{" "}
-            <Link href={source.href} className="inline-flex min-h-11 items-center font-bold underline underline-offset-2" {...(newTab ? { target: "_blank", rel: "noopener" } : {})} onClick={() => play("click")}>
+            <Link
+              href={source.href}
+              className="inline-flex min-h-11 items-center font-bold underline underline-offset-2"
+              {...(newTab ? { target: "_blank", rel: "noopener" } : {})}
+              {...(source.kind === "file" && source.scan ? { "aria-label": `${source.title}${source.page ? `, page ${source.page}` : ""} · read from scan` } : {})}
+              onClick={() => play("click")}
+            >
               {source.title}
             </Link>
             {source.kind === "note" ? " (note)" : source.page ? `, page ${source.page}` : ""}
+            {source.kind === "file" && source.scan && <span className="text-ink-soft" aria-hidden="true"> · read from scan</span>}
             {newTab && <span className="sr-only"> (opens in a new tab)</span>}
           </span>
         )

@@ -12,6 +12,7 @@ import { useActionToast } from "../ui/action-toast";
 import { Button } from "../ui/button";
 import { PageRangeFields, type RangeFieldError } from "../ui/page-range-fields";
 import { QuotaChip } from "../ui/quota-chip";
+import { fileRowLine } from "@/lib/scan/run";
 
 /** What the dialog opens with: a file or note row, "Practise weak topics", or "Practise what I missed". */
 export type QuizPreset = { type: "note" | "file"; id: string } | { type: "weak"; topics?: string[] };
@@ -297,8 +298,7 @@ export function MakeQuizDialog({ subjectId, subjectName, open, onClose, preset, 
               <div>
                 <h3 className="font-bold">Lecture files</h3>
                 <ul className="flex flex-col">
-                  {opts.files.map((f) => sourceRow({ type: "file", id: f.id }, f.id, "📄", f.name, `${f.pageCount ?? 0} ${f.kind === "pptx" ? "slides" : "pages"}`,
-                    f.status === "ready" ? null : f.status === "pending" || f.status === "reading" ? "Still reading text…" : "No text found"))}
+                  {opts.files.map((f) => { const line = fileRowLine(f); return sourceRow({ type: "file", id: f.id }, f.id, f.kind === "photos" ? "📷" : "📄", f.name, line.sub, line.disabled); })}
                 </ul>
               </div>
             )}
