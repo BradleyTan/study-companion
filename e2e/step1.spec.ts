@@ -85,7 +85,7 @@ test("notes autosave and survive a reload", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Acids and bases/ })).toBeVisible();
 });
 
-test("uploads: PDF text is read, fakes are rejected, scans are flagged", async ({ page }) => {
+test("uploads: PDF text is read, fakes are rejected, scans are offered for reading", async ({ page }) => {
   await startDemo(page);
   await createSubject(page, "Physiology");
   await page.getByRole("link", { name: /Physiology/ }).click();
@@ -97,8 +97,10 @@ test("uploads: PDF text is read, fakes are rejected, scans are flagged", async (
   await input.setInputFiles(fixture("fake.pdf"));
   await expect(page.getByRole("alert").filter({ hasText: "isn't really a PDF" })).toBeVisible({ timeout: 15_000 });
 
+  // A PDF with no typed text is a scanned PDF, ready to be read (scan-reading.md 2.2).
   await input.setInputFiles(fixture("scanned.pdf"));
-  await expect(page.getByText("No text found (scanned?)")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Scanned · 2 pages")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("link", { name: "Read the pages: scanned.pdf" })).toBeVisible();
 
   await input.setInputFiles({ name: "notes.docx", mimeType: "application/msword", buffer: Buffer.from("hello") });
   await expect(page.getByRole("alert").filter({ hasText: "Only PDF and PPTX files" })).toBeVisible();
