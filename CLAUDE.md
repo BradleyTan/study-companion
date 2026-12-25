@@ -8,7 +8,7 @@ Owner: Bradley. Phase 1 MVP is built and student-tested. Phase 2 (dashboard, exa
 ## Stack
 - Next.js 16 (App Router, `src/proxy.ts` instead of middleware) + TypeScript + Tailwind CSS v4 + own sticker-style UI primitives; Framer Motion from Step 2
 - Supabase: Postgres, Auth, Storage, pgvector; RLS on every table
-- AI: free Groq API, server-side only (`openai/gpt-oss-20b` for flashcards, `openai/gpt-oss-120b` for quizzes, chat, mindmaps and study notes), Cloudflare Workers AI free plan as fallback. **No paid services: everything must be free (Bradley's rule).** See docs/PLAN.md 3b.
+- AI: free Groq API, server-side only (`openai/gpt-oss-20b` for flashcards, `openai/gpt-oss-120b` for quizzes, chat, mindmaps and study notes, `qwen/qwen3.8-27b` vision for reading scans), Cloudflare Workers AI free plan as fallback. **No paid services: everything must be free (Bradley's rule).** See docs/PLAN.md 3b.
 - React Flow (mindmap), FSRS via `ts-fsrs` (spaced repetition), Web Speech API (read-aloud), Web Audio API (sounds)
 - Vitest (unit), Playwright (e2e), Vercel (preview deploys), PWA
 
@@ -50,8 +50,8 @@ Then: polish pass and `docs/user-testing.md` student test kit.
 
 Phase 2 (started 2026-12-24, each stops for Bradley's review):
 1. Progress dashboard (`/progress`) + exam countdown with rule-based study suggestions (built; pure logic in `src/lib/progress/`)
-2. OCR for scanned lecture files (next)
-3. Podcast audio (after OCR)
+2. OCR: reading scanned PDFs and photos of handwritten notes (built; free Groq vision model, 10 page reads a day; pure logic in `src/lib/scan/`, AI in `src/lib/ai/scan.ts`)
+3. Podcast audio (next)
 
 ## Team flow
 Every feature passes through **Designer → Developer → QA → Security**, in that order:

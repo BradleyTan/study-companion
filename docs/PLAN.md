@@ -34,7 +34,8 @@ All tables: `id uuid pk`, `user_id uuid not null`, `created_at`, `updated_at`, R
 | `profiles` | display_name, timezone, sound_on, volume, theme, timer_focus_min, timer_short_min, timer_long_min, timer_long_every, timer_auto_start, focus_quiet, week_start (mon/sun) | settings remembered per user; timer defaults 25/5/15, long break every 4, checked ranges (Step 4) |
 | `subjects` | name, colour, emoji, exam_date (nullable), archived | `exam_date` ready for Phase 2 countdown |
 | `notes` | subject_id, title, content_json (rich text), content_text | typed notes |
-| `sources` | subject_id, file_name, mime, size_bytes, storage_path, page_count, extract_status, origin (`upload`/`ocr` later) | lecturer PDFs/slides |
+| `sources` | subject_id, file_name, kind (`pdf`/`pptx`/`photos`), size_bytes, storage_path, page_count, extract_status, origin (`upload`/`ocr`), scan_run_id/scan_run_at (reading lock) | lecturer PDFs/slides, scanned PDFs, photo sets of handwritten notes |
+| `source_pages` | source_id, page, status (waiting/read/blank/no_words), text (≤ 8,000), edited, image_path/bytes/hash, rotation | Phase 2 scan reading; read-only to students |
 | `chunks` | subject_id, note_id or source_id, ordinal, page, text, embedding vector(384), content_hash | shared by citations, cards, quizzes, chat |
 | `flashcards` | subject_id, front, back, chunk_id, source_quote, edited, deleted_at | source passage always shown |
 | `card_reviews` | flashcard_id, rating (1–4), reviewed_at, stability, difficulty, due_at, state | FSRS history |
@@ -82,7 +83,7 @@ Polish pass, `docs/user-testing.md` (tester access, 20-minute task script, feedb
 Three changes from the first student test, on `claude/feedback-ai-quality-kgmile`: study notes made from a note, a file's pages or a public web page (`docs/design/screens/make-notes.md`); detailed mindmaps (a checked detail on every topic); exam-style flashcards. See section 3h.
 
 ### Phase 2 (started 2026-12-24)
-Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Next: **OCR** for scanned files, then **podcast audio**. Each goes Designer → Developer → QA → Security and stops for Bradley's review. See section 3i.
+Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Built second (2026-12-25, waiting for review): **reading scans and handwritten notes** ("OCR": scanned PDFs and photo sets, `docs/design/screens/scan-reading.md`, section 3j). Next: **podcast audio**. Each goes Designer → Developer → QA → Security and stops for Bradley's review. See sections 3i and 3j.
 
 ## 3a. Implementation decisions (Step 1)
 
@@ -176,6 +177,19 @@ Bradley gave the go-ahead after the student test. Built first, on `claude/projec
 - **Charts** are hand-built SVG/CSS with design tokens; the day picker is an HTML radiogroup over the SVG (an SVG `role="img"` can't hold controls). Bar growth uses CSS animation, so reduced motion and focus mode turn it off with the global rules.
 - **Weak topics:** `?practise=<weakTopicId>` opens Make a quiz on that open topic when the quiz quota allows it, otherwise scrolls to it.
 
+## 3j. Implementation decisions (Phase 2: reading scans and handwritten notes)
+
+- **Models (free only).** Groq `qwen/qwen3.8-27b` (vision, preview), one page per request, the picture sent as a base64 `data:` URL in an OpenAI-style `image_url` part, `reasoning_effort: "none"`, temperature 0, JSON `{"text": …}`. Fallback: Cloudflare Workers AI `@cf/qwen/qwen3.8-27b` (the same model; vision, zero data retention; reasoning turned off with `reasoning_effort: "low"` and `chat_template_kwargs.enable_thinking: false`). Cloudflare retired its older vision models (llava etc.) on 2026-11-20, so no fallback uses them. Called only from `src/lib/ai/scan.ts` through `runAiTask()`.
+- **Budgets.** Per student: 10 page reads and 30 tries a day (`SCAN_PAGE_READS` in `src/lib/limits/ai.ts`). App-wide: Groq stops itself at 90 requests / 180,000 tokens a day (its free plan: 100 requests, 200,000 tokens; 10 a minute, 8,000 tokens a minute). A Groq 429 with Retry-After ≤ 20 s (the per-minute token limit) is waited out once before falling back. Cloudflare gets its own cap of 12 requests / 40,000 tokens a day: one page costs about 300 neurons (≈ 2,300 input + 700 output tokens), so a bigger cap would eat the 10,000 free neurons a day that the text features' fallback shares. On the free plan Cloudflare refuses requests past 10,000 neurons, it never bills.
+- **Tokens per page (estimate; no live key used in development).** About 2,050 for the picture (Groq counts a page picture as ~2,048 input tokens), ~200 for the rules and ~10 for the user line, plus 150–800 output tokens for a page of text: **≈ 2,500–3,100 tokens a page**. So Groq's 180,000-token self-stop allows ~60 pages a day for the whole app, below the 90-request stop; at 8,000 tokens a minute Groq reads about 2–3 pages a minute, so a run of 10 pages takes a few minutes (waiting out the minute limit, then Cloudflare).
+- **Pictures.** Photos are decoded, turned, scaled to 2,000 px on the long side and re-saved as JPEG 0.85 in the browser (camera metadata such as location is dropped). Scanned PDF pages are drawn in the browser with the pdf.js build already inside `unpdf` (no new dependency) and uploaded only when they are read or turned. Each picture goes to the private `sources` bucket at `<user>/<source>/page-<n>-<random>.jpg` through a one-path signed upload, and the server checks its magic bytes (JPEG/PNG/WebP), size (≤ 10 MB stored, ≤ 3 MB sent) and the 100 MB storage cap before using it. Pictures are shown through 1-hour signed links (demo mode: `/api/demo-page/...`, `nosniff`, `no-store`) and deleted with the source, its subject or the account.
+- **Free pixel check.** A page whose small grey copy has almost no ink is marked blank without being sent (`src/lib/scan/blank.ts`, lenient on purpose).
+- **Reading runs.** The open scan page asks for pages one at a time (fits serverless time limits; leaving the page pauses). A per-source lock (`sources.scan_run_id`/`scan_run_at`, stale after 2 minutes) keeps one run per source; the run id lives in the tab's `sessionStorage`, so a reload offers "Carry on reading". Quota: reserve, then settle; a page with no words or a failure gives the read back. The reply is cached by the picture's SHA-256 (`inputHash("scan", [hash])`), so the same picture is never read twice; "Read again" skips the cache.
+- **Untrusted output.** zod `{text}`, control, zero-width and bidi characters stripped, ≤ 8,000 characters a page, "no text" placeholders mapped to an empty page; shown only as plain text (`white-space: pre-wrap`). It reaches later prompts as numbered passages in data blocks like every other passage.
+- **Data.** `source_pages` (one row per page: status, text, `edited`, picture path/bytes/hash, rotation), RLS read-only to students, server writes pinned to the student. `sources.kind` gains `photos`; `sources.origin` becomes `ocr` once reading starts. Each read page is chunked on its own (page = N, ordinals `N × 1000 + i`), and a fix re-chunks only that page with `planChunkSync`, so unchanged passages keep their ids. A scanned source counts as "ready" (offered in the pickers) once one page has text.
+- **Migration** `20261225000001_phase2_scan_reading.sql`: additive except the `sources.kind` and `ai_usage.kind` CHECKs, which are dropped and re-added wider (no data touched; run those two pairs by hand if the tooling refuses DROP). Also security follow-up P2-2: `subjects.exam_date` between 2000-01-01 and 2100-12-31 (NOT VALID, so old rows aren't re-checked).
+- **Not in v1:** a check-before-use gate, adding pages to a photo set or reordering after upload, partly scanned PDFs, scanned PowerPoint files.
+
 ## 3b. Zero-cost stack
 
 Bradley's rule: the app must cost nothing to run. Every service below is on a free plan that needs no credit card, so there is no way for a bill to arrive. When a free allowance runs out, the feature pauses until the next day; it never charges.
@@ -183,7 +197,8 @@ Bradley's rule: the app must cost nothing to run. Every service below is on a fr
 | Need | Service (free plan) | Free allowance | What happens at the limit |
 |---|---|---|---|
 | AI: flashcards, quizzes, mindmaps, chat, study notes | **Groq API** (open models `openai/gpt-oss-120b` for quizzes, chat, mindmaps and study notes, `openai/gpt-oss-20b` for flashcards) | Per model, for the whole app: about 1,000 requests and 200,000 tokens a day, 30 requests a minute | Groq returns "rate limited"; the app tries the fallback |
-| AI fallback | **Cloudflare Workers AI** | 10,000 "neurons" a day (roughly 280,000 output tokens on a small Llama model) | App shows "Today's free AI allowance is used up. Try again tomorrow." |
+| AI: reading scans and handwritten notes | **Groq API** (`qwen/qwen3.8-27b`, vision, preview) | For the whole app: 100 requests and 200,000 tokens a day, 10 a minute (the app stops itself at 90) | Groq returns "rate limited"; the app tries the fallback |
+| AI fallback | **Cloudflare Workers AI** (`@cf/meta/llama-3.1-8b-instruct-fast` for text, `@cf/qwen/qwen3.8-27b` for page reading, capped at 12 pages a day) | 10,000 "neurons" a day (roughly 280,000 output tokens on a small Llama model, or about 30 page reads) | App shows "Today's free AI allowance is used up. Try again tomorrow." |
 | Embeddings for ask-your-notes | Supabase Edge Function with built-in `gte-small` | Inside Supabase's 500,000 function calls a month | Chat falls back to keyword search |
 | Database, sign-in, file storage | **Supabase Free** | 500 MB database, 1 GB files, 5 GB transfer a month, 50,000 monthly users. Paused after 7 days without activity (one click to wake); a daily Vercel cron (`/api/keep-awake`, needs `CRON_SECRET`) keeps it awake | Writes are blocked until space is freed; never billed |
 | Hosting | **Vercel Hobby** | Free for personal, non-commercial projects; cron jobs at most once a day | If StudyNest ever charges students, it needs a paid plan (or another free host) |
@@ -206,9 +221,10 @@ Bradley's rule: the app must cost nothing to run. Every service below is on a fr
 | Mindmap generations | 3 |
 | Chat questions | 20 |
 | Study notes | 5 (2026-10-28) |
+| Page reads (scans and photos of notes) | 10 (Phase 2, 2026-12-25); 20 photos per set |
 | Uploads | 20 files per 24 h, 25 MB each, 100 MB total (enforced from Step 1) |
 
-Enforced server-side in `ai_usage`; the UI shows "13 of 15 left today". Cached results don't count. Failed generations give the go back, but tries are capped too (flashcards 45, quizzes 9, mindmaps 9, study notes 15 a day, failures included; 3× the goes) because each try still spends the shared allowance. On top of this, an app-wide daily budget stops before Groq's limit so students get a friendly message rather than errors.
+Enforced server-side in `ai_usage`; the UI shows "13 of 15 left today". Cached results don't count. Failed generations give the go back, but tries are capped too (flashcards 45, quizzes 9, mindmaps 9, study notes 15, page reads 30 a day, failures included; 3× the goes) because each try still spends the shared allowance. On top of this, an app-wide daily budget stops before Groq's limit so students get a friendly message rather than errors.
 
 ## 5. Decisions and open questions
 
