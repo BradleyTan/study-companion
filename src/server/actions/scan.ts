@@ -274,8 +274,9 @@ export async function readScanPage(raw: unknown): Promise<ActionResult<{ result:
       // "allowance" means every provider answered 429. While the app's own daily budget still has
       // room that is a per-minute limit (about two pages a minute on the free plan), not the day's
       // allowance: the page reader is busy, try again in a few minutes (scan-reading.md 4.5).
-      const busy = out.reason === "failed" || (out.reason === "allowance" && (await appAllowanceLeft(repo, "scan")));
-      return { ok: true, result: { status: busy ? "missed" : out.reason, quota: await quota() } };
+      const reason = out.reason;
+      if (reason === "failed" || (reason === "allowance" && (await appAllowanceLeft(repo, "scan")))) return { ok: true, result: { status: "missed", quota: await quota() } };
+      return { ok: true, result: { status: reason, quota: await quota() } };
     }
     tokens = { input: out.inputTokens, output: out.outputTokens };
     if (JSON.stringify(out.raw).length <= MAX_CACHE_BYTES) await repo.putAiCache("scan", key, out.model, out.raw);
