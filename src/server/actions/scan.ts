@@ -8,7 +8,7 @@ import { aiMode } from "@/lib/ai/providers";
 import { runAiTask } from "@/lib/ai/run";
 import { scanTask } from "@/lib/ai/scan";
 import { DAILY_ATTEMPTS, DAILY_LIMITS, type Quota } from "@/lib/limits/ai";
-import { checkPageImage, type Rotation } from "@/lib/scan/image";
+import { checkPageImage, type ImageMime, type Rotation } from "@/lib/scan/image";
 import { MAX_PAGE_IMAGE_BYTES, MAX_PHOTO_SET_BYTES, MAX_VISION_BYTES, SCAN_LOCK_STALE_MS } from "@/lib/scan/limits";
 import { isScanSource } from "@/lib/scan/run";
 import { cleanScanText, normaliseScanReply } from "@/lib/scan/text";
@@ -84,8 +84,21 @@ export async function pageUploadTarget(raw: unknown): Promise<ActionResult<{ tar
   const user = await requireUser();
   const repo = await getRepo();
   const source = await ownScanSource(repo, parsed.data.sourceId);
-  if (!source || !(await scanPagesOf(repo, source))?.some((p) => p.page === parsed.data.page)) return { ok: false, error: "Page not found." };
-  return { ok: true, target: await target(user, source.id, parsed.data.page) };
+  const row = source ? (await scanPagesOf(repo, source))?.find((p) => p.page === parsed.data.page) : undefined;
+  if (!source || !row) return { ok: false, error: "Page not found." };
+  // A signed upload can't cap the file below the bucket limit, and a picture that is uploaded but
+  // never saved has no row counting it: so a new target needs the bytes really stored to be under
+  // the 100 MB limit (security review SR-1).
+  const stats = await repo.uploadStats(new Date().toISOString());
+  if (stats.totalBytes >= MAX_TOTAL_BYTES) return { ok: false, error: "You're out of storage space (100 MB). Delete some files first." };
+  const fresh = await target(user, source.id, row.page);
+  // A photo that didn't upload (not checked yet): the new path becomes the page's picture, so
+  // finishPhotoUpload checks the file that arrived, and whatever reached the old path is deleted.
+  if (source.kind === "photos" && row.imageBytes === 0) {
+    await repo.updateScanPage(source.id, row.page, { imagePath: fresh.path, imageHash: null });
+    if (row.imagePath && row.imagePath !== fresh.path) await removeFiles(user, [row.imagePath]);
+  }
+  return { ok: true, target: fresh };
 }
 
 /** Demo mode only: a page picture's bytes come through the server instead of Storage. */
@@ -120,6 +133,9 @@ export async function finishPhotoUpload(raw: unknown): Promise<ActionResult<{ mi
   const missing: number[] = [];
   let total = 0;
   for (const p of pages) {
+    // Already checked (an earlier finish): not downloaded again, so repeating this can't be used
+    // to spend the shared Storage egress (security review SR-2).
+    if (p.imagePath && p.imageBytes > 0 && p.imageHash) { total += p.imageBytes; continue; }
     const bytes = p.imagePath ? await readFile(user, p.imagePath) : null;
     const check = checkPageImage(bytes);
     if (!check.ok) {
@@ -129,7 +145,7 @@ export async function finishPhotoUpload(raw: unknown): Promise<ActionResult<{ mi
       continue;
     }
     total += bytes!.byteLength;
-    if (p.imageBytes !== bytes!.byteLength || !p.imageHash) await repo.updateScanPage(source.id, p.page, { imageBytes: bytes!.byteLength, imageHash: sha256(bytes!) });
+    await repo.updateScanPage(source.id, p.page, { imageBytes: bytes!.byteLength, imageHash: sha256(bytes!) });
   }
   if (total > MAX_PHOTO_SET_BYTES) return { ok: false, error: "These photos are too big to upload together. Try fewer pages in this set." };
   await repo.updateSource(source.id, { sizeBytes: total, pageCount: pages.length, extractStatus: missing.length ? "pending" : "no_text", extractError: null });
@@ -158,7 +174,10 @@ export async function savePageImage(raw: unknown): Promise<ActionResult<{ page: 
   }
   const size = bytes!.byteLength;
   const stats = await repo.uploadStats(new Date().toISOString());
-  if (stats.totalBytes - row.imageBytes + size > MAX_TOTAL_BYTES) {
+  // After the swap: the rows count the new picture instead of the old one, and Storage (which
+  // already holds the new file) loses the old one. The larger of the two must fit (SR-1).
+  const oldStored = row.imagePath && row.imagePath !== path ? row.imageBytes : 0;
+  if (Math.max(stats.rowBytes - row.imageBytes + size, stats.storedBytes - oldStored) > MAX_TOTAL_BYTES) {
     await removeFiles(user, [path]);
     return { ok: false, error: "You're out of storage space (100 MB). Delete some files first." };
   }
@@ -234,11 +253,26 @@ export async function readScanPage(raw: unknown): Promise<ActionResult<{ result:
     return done("blank", saved ?? row);
   }
   if (!row.imagePath) return { ok: true, result: { status: "no_image", quota: await quota() } };
-  const bytes = await readFile(user, row.imagePath);
-  const check = checkPageImage(bytes);
-  if (!check.ok || bytes!.byteLength > MAX_VISION_BYTES) return { ok: true, result: { status: "missed", quota: await quota() } };
-  const image = { bytes: bytes!, mime: check.mime };
-  const key = inputHash("scan", [sha256(image.bytes)]);
+  const imagePath = row.imagePath;
+  const missed = async (): Promise<ActionResult<{ result: ReadPageResult }>> => ({ ok: true, result: { status: "missed", quota: await quota() } });
+  // Each picture download is Supabase egress (5 GB a month on the free plan), so a page picture
+  // is only downloaded to be sent, after a read is reserved; the cache is found by the hash saved
+  // when the picture was checked (security review SR-2). A picture never checked (a photo set
+  // whose finish step didn't run) is checked once here and its size and hash saved.
+  let image: { bytes: Uint8Array; mime: ImageMime } | null = null;
+  let size = row.imageBytes;
+  let hash = row.imageHash;
+  if (!hash || size <= 0) {
+    const bytes = await readFile(user, imagePath);
+    const check = checkPageImage(bytes);
+    if (!check.ok) return missed();
+    image = { bytes: bytes!, mime: check.mime };
+    size = bytes!.byteLength;
+    hash = sha256(bytes!);
+    await repo.updateScanPage(sourceId, page, { imageBytes: size, imageHash: hash });
+  }
+  if (size > MAX_VISION_BYTES) return missed();
+  const key = inputHash("scan", [hash]);
 
   // The text a read brings: saved as the page's text, or (no words) the page marked as such.
   const apply = async (text: string): Promise<ScanPage> => {
@@ -269,6 +303,13 @@ export async function readScanPage(raw: unknown): Promise<ActionResult<{ result:
   let settled = false;
   let tokens = { input: 0, output: 0 };
   try {
+    if (!image) {
+      const bytes = await readFile(user, imagePath);
+      const check = checkPageImage(bytes);
+      // Changed since it was checked (it can't be, short of a deleted and re-uploaded file): not sent.
+      if (!check.ok || bytes!.byteLength > MAX_VISION_BYTES || sha256(bytes!) !== hash) return missed();
+      image = { bytes: bytes!, mime: check.mime };
+    }
     const out = await runAiTask(scanTask(image, page), appBudget(repo));
     if (!out.ok) {
       // "allowance" means every provider answered 429. While the app's own daily budget still has

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { demoRepo, store } from "../repo/demo";
 import type { Repo } from "../repo/types";
 
@@ -115,6 +115,44 @@ describe("scan reading: photo sets", () => {
     expect(again.ok && again.target.path).toMatch(new RegExp(`^${uid}/${started.sourceId}/page-2-[0-9a-f]{12}\\.jpg$`));
   });
 
+  it("a retried photo is checked at its new path, and whatever reached the old path is deleted (SR-1)", async () => {
+    const subjectId = await freshStudent();
+    const started = await actions.startPhotoUpload({ subjectId, name: "n", photos: [10, 10] });
+    if (!started.ok) throw new Error();
+    const [a, b] = started.targets;
+    await uploadForm(started.sourceId, a.page, a.path, jpeg(1));
+    store.files.set(b.path, jpeg(2).slice(0, 2)); // half an upload
+    const again = await actions.pageUploadTarget({ sourceId: started.sourceId, page: 2 });
+    if (!again.ok) throw new Error(again.error);
+    expect(store.files.has(b.path)).toBe(false);
+    expect((await repo.listScanPages(started.sourceId))[1].imagePath).toBe(again.target.path);
+    expect((await uploadForm(started.sourceId, 2, again.target.path, jpeg(2))).ok).toBe(true);
+    const r = await actions.finishPhotoUpload({ sourceId: started.sourceId });
+    expect(r.ok && r.missing).toEqual([]);
+    // A checked picture keeps its path: a new target (turning it) doesn't touch the page row.
+    const turn = await actions.pageUploadTarget({ sourceId: started.sourceId, page: 2 });
+    if (!turn.ok) throw new Error();
+    expect((await repo.listScanPages(started.sourceId))[1].imagePath).toBe(again.target.path);
+  });
+
+  it("bytes really stored count toward 100 MB, even with no row (abandoned uploads, SR-1)", async () => {
+    const subjectId = await freshStudent();
+    const started = await actions.startPhotoUpload({ subjectId, name: "n", photos: [10] });
+    if (!started.ok) throw new Error();
+    // A tampered client fills its folder through targets it never finishes.
+    const stray = `${uid}/${started.sourceId}/page-1-0123456789ab.jpg`;
+    store.files.set(stray, new Uint8Array(100 * 1024 * 1024));
+    onTestFinished(() => { store.files.delete(stray); });
+    expect((await repo.uploadStats(new Date().toISOString())).totalBytes).toBe(100 * 1024 * 1024);
+    const t = await actions.pageUploadTarget({ sourceId: started.sourceId, page: 1 });
+    expect(!t.ok && t.error).toBe("You're out of storage space (100 MB). Delete some files first.");
+    const set = await actions.startPhotoUpload({ subjectId, name: "More", photos: [10] });
+    expect(!set.ok && set.error).toBe("You're out of storage space (100 MB). Delete some files first.");
+    // Another student's folder is theirs alone.
+    await freshStudent();
+    expect((await repo.uploadStats(new Date().toISOString())).totalBytes).toBe(0);
+  });
+
   it("reads a page: one read used, the text saved and turned into passages with its page number", async () => {
     const { sourceId } = await photoSet(2);
     const r = await read(sourceId, 1);
@@ -185,6 +223,27 @@ describe("scan reading: photo sets", () => {
     vi.spyOn(repo, "appBudgetLeft").mockResolvedValue(false);
     expect((await read(sourceId, 1)).status).toBe("allowance");
     expect(await used()).toBe(0);
+  });
+
+  it("downloads a page picture only to send it: not on a repeated finish, a cache hit or a used-up day (SR-2)", async () => {
+    const { sourceId } = await photoSet(2, () => jpeg(7));
+    const paths = new Set((await repo.listScanPages(sourceId)).map((p) => p.imagePath!));
+    const get = vi.spyOn(store.files, "get");
+    const downloads = () => get.mock.calls.filter(([k]) => paths.has(k)).length;
+    expect((await actions.finishPhotoUpload({ sourceId })).ok).toBe(true);
+    expect(downloads()).toBe(0);
+    expect((await read(sourceId, 1)).status).toBe("read");
+    expect(downloads()).toBe(1);
+    // Page 2 is the same picture: read from the cache, nothing downloaded.
+    expect((await read(sourceId, 2))).toMatchObject({ status: "read", cached: true });
+    expect(downloads()).toBe(1);
+    // A used-up day: refused before any download.
+    const other = await photoSet(1, () => jpeg(8));
+    const otherPath = (await repo.listScanPages(other.sourceId))[0].imagePath!;
+    for (let i = 0; i < 10; i++) { await repo.reserveAi(utcDay(), "scan", 10, 30); await repo.settleAi(utcDay(), "scan", true, 0, 0); }
+    get.mockClear();
+    expect((await read(other.sourceId, 1)).status).toBe("limit");
+    expect(get.mock.calls.filter(([k]) => k === otherPath)).toEqual([]);
   });
 
   it("stops at 10 reads a day, and tries stop at 30", async () => {
