@@ -281,6 +281,9 @@ function Toolbar({ editor, readOpen, onRead }: { editor: Editor | null; readOpen
           key={t.label} size="sm" className={`icon-btn ${t.label === "Bold" ? "font-black" : t.label === "Italic" ? "italic" : ""}`}
           aria-label={t.label} title={t.label} disabled={t.disabled}
           {...(t.active !== undefined ? { "aria-pressed": t.active } : {})}
+          // Keep focus (and the caret) in the note: a quick click right after clicking into the note
+          // otherwise ran before the editor had read the new caret, and the heading landed elsewhere.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={t.run}
         >
           <span aria-hidden="true">{t.text}</span>
