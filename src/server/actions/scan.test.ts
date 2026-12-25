@@ -171,6 +171,22 @@ describe("scan reading: photo sets", () => {
     expect((await repo.listScanPages(sourceId))[0].status).toBe("waiting");
   });
 
+  it("a per-minute rate limit is 'busy', not the day's allowance; the app budget used up is 'allowance'", async () => {
+    vi.stubEnv("GROQ_API_KEY", "gsk_test");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("slow down", { status: 429, headers: { "retry-after": "45" } })));
+    const { sourceId } = await photoSet(1);
+    // Groq said 429 but the app's own daily budget has room: a per-minute limit.
+    expect((await read(sourceId, 1)).status).toBe("missed");
+    expect(await used()).toBe(0);
+    expect((await repo.listScanPages(sourceId))[0].status).toBe("waiting");
+
+    // The app-wide budget itself is used up: "Reading is resting for today".
+    vi.spyOn(repo, "reserveAppBudget").mockResolvedValue(false);
+    vi.spyOn(repo, "appBudgetLeft").mockResolvedValue(false);
+    expect((await read(sourceId, 1)).status).toBe("allowance");
+    expect(await used()).toBe(0);
+  });
+
   it("stops at 10 reads a day, and tries stop at 30", async () => {
     const { sourceId } = await photoSet(12);
     const statuses: string[] = [];

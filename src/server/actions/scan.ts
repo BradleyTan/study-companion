@@ -15,7 +15,7 @@ import { cleanScanText, normaliseScanReply } from "@/lib/scan/text";
 import {
   id as idSchema, MAX_TOTAL_BYTES, pageImageInput, pageRotationInput, pageTextInput, photoUploadInput, readPageInput, scanPageRef, scanRunInput, UPLOADS_PER_DAY,
 } from "@/lib/validation";
-import { appBudget, quotaFor, studentDay } from "../ai";
+import { appAllowanceLeft, appBudget, quotaFor, studentDay } from "../ai";
 import { createSignedUpload, isPageImagePath, pageImagePath, readFile, removeFiles } from "../files";
 import { store } from "../repo/demo";
 import type { Repo, ScanPage, Source } from "../repo/types";
@@ -270,7 +270,13 @@ export async function readScanPage(raw: unknown): Promise<ActionResult<{ result:
   let tokens = { input: 0, output: 0 };
   try {
     const out = await runAiTask(scanTask(image, page), appBudget(repo));
-    if (!out.ok) return { ok: true, result: { status: out.reason === "failed" ? "missed" : out.reason, quota: await quota() } };
+    if (!out.ok) {
+      // "allowance" means every provider answered 429. While the app's own daily budget still has
+      // room that is a per-minute limit (about two pages a minute on the free plan), not the day's
+      // allowance: the page reader is busy, try again in a few minutes (scan-reading.md 4.5).
+      const busy = out.reason === "failed" || (out.reason === "allowance" && (await appAllowanceLeft(repo, "scan")));
+      return { ok: true, result: { status: busy ? "missed" : out.reason, quota: await quota() } };
+    }
     tokens = { input: out.inputTokens, output: out.outputTokens };
     if (JSON.stringify(out.raw).length <= MAX_CACHE_BYTES) await repo.putAiCache("scan", key, out.model, out.raw);
     const saved = await apply(out.value.text);
