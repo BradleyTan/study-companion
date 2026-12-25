@@ -326,6 +326,28 @@ describe("scan reading: scanned PDFs and deleting", () => {
     expect((await read(sourceId, 1)).status).toBe("read");
   });
 
+  it("page pictures count toward the 100 MB storage limit, for scanned PDFs and photo sets", async () => {
+    const { subjectId, sourceId } = await scannedPdf();
+    const before = (await repo.uploadStats(new Date().toISOString())).totalBytes;
+    const t = await actions.pageUploadTarget({ sourceId, page: 1 });
+    if (!t.ok) throw new Error();
+    store.files.set(t.target.path, jpeg(5));
+    expect((await actions.savePageImage({ sourceId, page: 1, path: t.target.path, rotation: 0 })).ok).toBe(true);
+    expect((await repo.uploadStats(new Date().toISOString())).totalBytes).toBe(before + jpeg(5).byteLength);
+
+    // Almost full: the next page picture is refused (and deleted), and so is a new photo set.
+    const id = crypto.randomUUID();
+    await repo.createSource({ id, subjectId, fileName: "big.pdf", kind: "pdf", sizeBytes: 100 * 1024 * 1024 - before - jpeg(5).byteLength - 4, storagePath: `${uid}/${id}/big.pdf` });
+    const t2 = await actions.pageUploadTarget({ sourceId, page: 2 });
+    if (!t2.ok) throw new Error();
+    store.files.set(t2.target.path, jpeg(6));
+    const refused = await actions.savePageImage({ sourceId, page: 2, path: t2.target.path, rotation: 0 });
+    expect(!refused.ok && refused.error).toBe("You're out of storage space (100 MB). Delete some files first.");
+    expect(store.files.has(t2.target.path)).toBe(false);
+    const set = await actions.startPhotoUpload({ subjectId, name: "More notes", photos: [1000] });
+    expect(!set.ok && set.error).toBe("You're out of storage space (100 MB). Delete some files first.");
+  });
+
   it("refuses a picture that isn't one, and deletes it", async () => {
     const { sourceId } = await scannedPdf();
     const t = await actions.pageUploadTarget({ sourceId, page: 1 });
