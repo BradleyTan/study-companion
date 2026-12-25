@@ -33,6 +33,7 @@ describe("pingDatabase", () => {
     const { db, from, select } = fakeDb([{ error: null }, { error: null }, { error: null }]);
     await expect(pingDatabase(db)).resolves.toBe(3);
     expect(from.mock.calls.map((c: unknown[]) => c[0])).toEqual(["profiles", "subjects", "notes"]);
+    expect(select.mock.calls.map((c: unknown[]) => c[0])).toEqual(["user_id", "id", "id"]);
     expect(select).toHaveBeenCalledWith("id", { count: "exact", head: true });
   });
   it("succeeds when at least one ping works", async () => {

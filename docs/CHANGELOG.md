@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-25 · Fix: keep-awake ping on profiles
+- The first cron run (03:25 UTC) pinged `subjects` and `notes` fine, but `profiles` returned 400 because that table is keyed by `user_id`, not `id`. It now counts `user_id`.
+
 ## 2026-12-24 · Daily keep-awake ping for Supabase
 - **Why:** Supabase pauses Free projects after about a week with too few database requests, which took the live site offline. A free daily Vercel cron (`vercel.json`, 03:17 UTC, Hobby allows one a day) calls `/api/keep-awake`, which makes three tiny real Data API requests (head-only row counts on `profiles`, `subjects`, `notes`; no rows returned, nothing written).
 - **Security:** the route answers only requests carrying `Authorization: Bearer $CRON_SECRET` (set in Vercel, production only; Vercel sends it with cron calls), compared in constant time; everything else gets 401 with no database request. Not cached, `noindex`, skipped by the proxy.
