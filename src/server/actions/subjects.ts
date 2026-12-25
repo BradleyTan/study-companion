@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SubjectColour } from "@/lib/subjects";
 import { id as idSchema, subjectInput } from "@/lib/validation";
-import { removeFiles } from "../files";
+import { removeFiles, removeSourceFolder } from "../files";
 import { getRepo, requireUser } from "../session";
 import { firstIssue, type ActionResult } from "./result";
 
@@ -42,6 +42,7 @@ export async function deleteSubject(id: string): Promise<ActionResult> {
   // Remove stored files first; rows cascade when the subject goes.
   const sources = await repo.listSources(id);
   await removeFiles(user, sources.map((s) => s.storagePath));
+  for (const s of sources) await removeSourceFolder(user, s.id);
   await repo.deleteSubject(id);
   revalidatePath("/subjects");
   redirect("/subjects");

@@ -8,7 +8,7 @@ import { cleanSkips, MAX_SLOTS, type SlotCore } from "@/lib/timetable/slots";
 import { tokenHash } from "@/lib/timetable/token";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, Note, Profile, Question, Quiz, QuizAnswer, QuizAttempt, Repo,
-  Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  ScanPage, Source, StudySession, Subject, TimetableSlot, WeakTopic,
 } from "./types";
 
 // In-memory store for demo mode (no Supabase configured). Kept on globalThis so it
@@ -39,6 +39,8 @@ type Store = {
   slots: Map<string, Owned<DemoSlot>>;
   /** By user id. */
   calendarLinks: Map<string, CalendarLink & { hash: string }>;
+  /** Phase 2: scanned pages by source id. */
+  scanPages: Map<string, Owned<ScanPage>[]>;
 };
 type DemoSlot = TimetableSlot & { deletedAt: string | null; importPrev: ImportPrev | null };
 const g = globalThis as unknown as { __demoStore?: Store };
@@ -46,10 +48,10 @@ export const store: Store = (g.__demoStore ??= {
   subjects: new Map(), notes: new Map(), sources: new Map(), chunks: new Map(), files: new Map(), profiles: new Map(), uploadLog: [],
   flashcards: new Map(), reviews: new Map(), mindmaps: new Map(), aiUsage: new Map(), appUsage: new Map(), aiCache: new Map(),
   quizzes: new Map(), questions: new Map(), attempts: new Map(), answers: new Map(), weakTopics: new Map(), chat: new Map(), studySessions: new Map(),
-  slots: new Map(), calendarLinks: new Map(),
+  slots: new Map(), calendarLinks: new Map(), scanPages: new Map(),
 });
 // A store created by an older build (hot reload) may miss the Step 2 and Step 3 maps.
-for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks"] as const) store[k] ??= new Map() as never;
+for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks", "scanPages"] as const) store[k] ??= new Map() as never;
 
 const now = () => new Date().toISOString();
 /** Same cap as the database (1000 chat messages per subject). */
@@ -82,6 +84,12 @@ function dropChunks(ownerId: string, link: "noteId" | "sourceId") {
     if (f.chunkId && gone.has(f.chunkId)) f.chunkId = null;
     if (f[link] === ownerId) f[link] = null;
   }
+}
+
+/** Deleting a source removes its page rows and their pictures (cascade; files by the caller in Supabase). */
+function dropScanPages(sourceId: string) {
+  for (const p of store.scanPages.get(sourceId) ?? []) if (p.imagePath) store.files.delete(p.imagePath);
+  store.scanPages.delete(sourceId);
 }
 
 /** Deletes a quiz and everything under it (mirrors the SQL cascades). */
@@ -143,7 +151,7 @@ export function demoRepo(userId: string): Repo {
       if (!own(store.subjects.get(id))) return;
       store.subjects.delete(id);
       for (const [k, n] of store.notes) if (n.subjectId === id) { store.notes.delete(k); store.chunks.delete(k); }
-      for (const [k, s] of store.sources) if (s.subjectId === id) { store.sources.delete(k); store.chunks.delete(k); store.files.delete(s.storagePath); }
+      for (const [k, s] of store.sources) if (s.subjectId === id) { store.sources.delete(k); store.chunks.delete(k); store.files.delete(s.storagePath); dropScanPages(k); }
       for (const [k, f] of store.flashcards) if (f.subjectId === id) store.flashcards.delete(k);
       for (const [k, r] of store.reviews) if (r.subjectId === id) store.reviews.delete(k);
       store.mindmaps.delete(id);
@@ -205,7 +213,7 @@ export function demoRepo(userId: string): Repo {
     },
     async createSource(input) {
       if (!own(store.subjects.get(input.subjectId))) throw new Error("Subject not found");
-      const s: Owned<Source> = { ...input, userId, pageCount: null, extractStatus: "pending", extractError: null, createdAt: now() };
+      const s: Owned<Source> = { ...input, userId, pageCount: null, extractStatus: "pending", extractError: null, origin: "upload", scanRunId: null, scanRunAt: null, createdAt: now() };
       store.sources.set(s.id, s);
       return strip(s);
     },
@@ -218,6 +226,7 @@ export function demoRepo(userId: string): Repo {
       if (!s) return null;
       store.sources.delete(id);
       dropChunks(id, "sourceId");
+      dropScanPages(id);
       store.files.delete(s.storagePath);
       return { storagePath: s.storagePath };
     },
@@ -229,7 +238,9 @@ export function demoRepo(userId: string): Repo {
     async uploadStats(sinceIso) {
       const mine = [...store.sources.values()].filter((s) => s.userId === userId);
       const countSince = store.uploadLog.filter((l) => l.userId === userId && l.at >= sinceIso).length;
-      return { countSince, totalBytes: mine.reduce((n, s) => n + s.sizeBytes, 0) };
+      // Page pictures of scanned PDFs count too (a photo set's pictures are its size already).
+      const pictures = mine.filter((s) => s.kind !== "photos").flatMap((s) => store.scanPages.get(s.id) ?? []).reduce((n, p) => n + p.imageBytes, 0);
+      return { countSince, totalBytes: mine.reduce((n, s) => n + s.sizeBytes, 0) + pictures };
     },
     async recordUpload() {
       store.uploadLog.push({ userId, at: now() });
@@ -695,6 +706,68 @@ export function demoRepo(userId: string): Repo {
       store.calendarLinks.delete(userId);
     },
 
+    // ---- Phase 2: reading scans ----
+    async listScanPages(sourceId) {
+      if (!own(store.sources.get(sourceId))) return [];
+      return (store.scanPages.get(sourceId) ?? []).filter((p) => p.userId === userId).sort((a, b) => a.page - b.page).map(strip);
+    },
+    async ensureScanPages(sourceId, count, images = []) {
+      if (!own(store.sources.get(sourceId))) throw new Error("Source not found");
+      if (count < 1 || count > 500) throw new Error("source_pages page check failed");
+      const list = store.scanPages.get(sourceId) ?? [];
+      const have = new Set(list.map((p) => p.page));
+      const pathOf = new Map(images.map((i) => [i.page, i.path]));
+      for (let page = 1; page <= count; page++) {
+        if (have.has(page)) continue;
+        const path = pathOf.get(page) ?? null;
+        if (path && !path.startsWith(`${userId}/${sourceId}/`)) throw new Error("source_pages image_path check failed");
+        list.push({ userId, sourceId, page, status: "waiting", text: "", edited: false, imagePath: path, imageBytes: 0, imageHash: null, rotation: 0, readAt: null, updatedAt: now() });
+      }
+      store.scanPages.set(sourceId, list.sort((a, b) => a.page - b.page));
+    },
+    async updateScanPage(sourceId, page, patch) {
+      if (!own(store.sources.get(sourceId))) return null;
+      const row = (store.scanPages.get(sourceId) ?? []).find((p) => p.page === page && p.userId === userId);
+      if (!row) return null;
+      const next = { ...row, ...patch };
+      // The database's checks.
+      if (next.text.length > 8000 || (next.status !== "read" && next.text !== "")) throw new Error("source_pages text check failed");
+      if (next.imagePath && !next.imagePath.startsWith(`${userId}/${sourceId}/`)) throw new Error("source_pages image_path check failed");
+      if (next.imageBytes < 0 || next.imageBytes > 10 * 1024 * 1024) throw new Error("source_pages image_bytes check failed");
+      Object.assign(row, patch, { updatedAt: now() });
+      return strip(row);
+    },
+    async scanCounts(sourceIds) {
+      return sourceIds.flatMap((id) => {
+        const list = own(store.sources.get(id)) ? store.scanPages.get(id) ?? [] : [];
+        if (!list.length) return [];
+        return [{ sourceId: id, pageCount: list.length, read: list.filter((p) => p.status === "read").length, waiting: list.filter((p) => p.status === "waiting").length }];
+      });
+    },
+    async claimScanRun(sourceId, runId, staleBeforeIso) {
+      const s = own(store.sources.get(sourceId));
+      if (!s) return false;
+      if (s.scanRunId && s.scanRunId !== runId && s.scanRunAt && s.scanRunAt >= staleBeforeIso) return false;
+      Object.assign(s, { scanRunId: runId, scanRunAt: now() });
+      return true;
+    },
+    async releaseScanRun(sourceId, runId) {
+      const s = own(store.sources.get(sourceId));
+      if (s && s.scanRunId === runId) Object.assign(s, { scanRunId: null, scanRunAt: null });
+    },
+    async replaceSourcePageChunks(sourceId, subjectId, page, chunks) {
+      if (!own(store.sources.get(sourceId))) return;
+      const all = store.chunks.get(sourceId) ?? [];
+      const existing = all.filter((c) => c.page === page);
+      const plan = planChunkSync(existing, chunks);
+      const removed = new Set(plan.remove);
+      const ordinal = new Map(plan.keep.map((k) => [k.id, k.ordinal]));
+      const others = all.filter((c) => c.page !== page);
+      const kept = existing.filter((c) => !removed.has(c.id)).map((c) => ({ ...c, ordinal: ordinal.get(c.id) ?? c.ordinal }));
+      store.chunks.set(sourceId, [...others, ...kept, ...toChunkRows(subjectId, { sourceId }, plan.insert)].sort((a, b) => a.ordinal - b.ordinal));
+      for (const f of [...store.flashcards.values(), ...store.questions.values()]) if (f.chunkId && removed.has(f.chunkId)) f.chunkId = null;
+    },
+
     async getProfile() {
       return { ...DEFAULT_PROFILE, ...store.profiles.get(userId) };
     },
@@ -710,6 +783,7 @@ export function demoRepo(userId: string): Repo {
       }));
       return {
         exportedAt: now(), profile: await repo.getProfile(), subjects, notes, sources,
+        scanPages: [...store.scanPages.values()].flat().filter((p) => p.userId === userId).map(({ sourceId, page, status, text, edited }) => ({ sourceId, page, status, text, edited })),
         flashcards: [...store.flashcards.values()].filter((f) => f.userId === userId).map(strip),
         cardReviews: [...store.reviews.values()].filter((r) => r.userId === userId).map(stripReview),
         mindmaps: [...store.mindmaps.values()].filter((m) => m.userId === userId).map(strip),
@@ -751,7 +825,7 @@ export function demoCalendarFeed(hash: string, nowMs = Date.now()): CalendarFeed
 export function demoDeleteUser(userId: string) {
   for (const [k, s] of store.subjects) if (s.userId === userId) store.subjects.delete(k);
   for (const [k, n] of store.notes) if (n.userId === userId) { store.notes.delete(k); store.chunks.delete(k); }
-  for (const [k, s] of store.sources) if (s.userId === userId) { store.sources.delete(k); store.chunks.delete(k); store.files.delete(s.storagePath); }
+  for (const [k, s] of store.sources) if (s.userId === userId) { store.sources.delete(k); store.chunks.delete(k); store.files.delete(s.storagePath); dropScanPages(k); }
   for (const [k, f] of store.flashcards) if (f.userId === userId) store.flashcards.delete(k);
   for (const [k, r] of store.reviews) if (r.userId === userId) store.reviews.delete(k);
   for (const [k, m] of store.mindmaps) if (m.userId === userId) store.mindmaps.delete(k);

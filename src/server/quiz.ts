@@ -1,6 +1,7 @@
 import "server-only";
 import { band, type Band, type QuestionType, type QuizKind } from "@/lib/quiz/order";
 import { GOT_IT_DAYS, sortOpen, topicKey } from "@/lib/quiz/weak";
+import { isScanSource } from "@/lib/scan/run";
 import { passageHref, type CardSourceInfo } from "./cards";
 import type { ChunkRow, Question, Quiz, QuizAnswer, QuizAttempt, Repo, WeakTopic } from "./repo/types";
 
@@ -89,10 +90,12 @@ export async function sourcesOf(repo: Repo, subjectId: string, items: { noteId: 
   const [notes, files] = await Promise.all([needNotes ? repo.listNotes(subjectId) : [], needFiles ? repo.listSources(subjectId) : []]);
   const noteTitles = new Map(notes.map((n) => [n.id, n.title || "Untitled note"]));
   const fileNames = new Map(files.map((f) => [f.id, f.fileName]));
+  const scanned = new Set(files.filter(isScanSource).map((f) => f.id));
   return items.map((i) => {
-    const href = passageHref(subjectId, { noteId: i.noteId, sourceId: i.sourceId, chunkId: i.chunkId });
+    const scan = !!i.sourceId && scanned.has(i.sourceId);
+    const href = passageHref(subjectId, { noteId: i.noteId, sourceId: i.sourceId, chunkId: i.chunkId, page: i.page, scan });
     if (i.noteId && href && noteTitles.has(i.noteId)) return { kind: "note", title: noteTitles.get(i.noteId)!, href };
-    if (i.sourceId && href && fileNames.has(i.sourceId)) return { kind: "file", title: fileNames.get(i.sourceId)!, page: i.page, href };
+    if (i.sourceId && href && fileNames.has(i.sourceId)) return { kind: "file", title: fileNames.get(i.sourceId)!, page: i.page, href, ...(scan ? { scan } : {}) };
     return { kind: "deleted" };
   });
 }
@@ -265,7 +268,7 @@ export async function subjectQuizSummary(repo: Repo, subjectId: string): Promise
   return { quizzes: quizzes.length, best, tries, unfinished: open ? { answered: open.answered, total: open.total } : null, weak };
 }
 
-export type TopicSource = { key: string } & ({ kind: "note"; title: string; href: string } | { kind: "file"; title: string; page: number | null; href: string } | { kind: "deleted" });
+export type TopicSource = { key: string } & ({ kind: "note"; title: string; href: string } | { kind: "file"; title: string; page: number | null; href: string; scan?: boolean } | { kind: "deleted" });
 export type TopicView = {
   id: string;
   topic: string;

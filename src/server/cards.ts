@@ -2,6 +2,7 @@ import "server-only";
 import {
   buildQueue, countDue, dueBySubject, localDayBounds, NEW_CARDS_PER_DAY, newAllowanceLeft, safeTimeZone, type CardSchedule, type DueCount,
 } from "@/lib/srs/due";
+import { isScanSource } from "@/lib/scan/run";
 import type { SrsState } from "@/lib/srs/scheduler";
 import type { SubjectColour } from "@/lib/subjects";
 import type { Flashcard, Repo } from "./repo/types";
@@ -10,7 +11,7 @@ export type CardSourceInfo =
   | { kind: "manual" }
   | { kind: "deleted" }
   | { kind: "note"; title: string; href: string }
-  | { kind: "file"; title: string; page: number | null; href: string };
+  | { kind: "file"; title: string; page: number | null; href: string; /** Text read from a scan or photos (scan-reading.md 6). */ scan?: boolean };
 
 /** A flashcard as the deck and review screens see it. */
 export type DeckCard = {
@@ -32,10 +33,15 @@ export type DeckCard = {
 export type SubjectLite = { id: string; name: string; colour: SubjectColour; emoji: string };
 
 /** The passage link shared by cards, mindmap nodes and (Step 3) quiz and chat citations. */
-export function passageHref(subjectId: string, link: { noteId: string | null; sourceId: string | null; chunkId: string | null; cardId?: string }): string | null {
+export function passageHref(
+  subjectId: string,
+  link: { noteId: string | null; sourceId: string | null; chunkId: string | null; cardId?: string; page?: number | null; scan?: boolean },
+): string | null {
   const q = link.chunkId ? `?quote=${link.chunkId}` : link.cardId ? `?card=${link.cardId}` : "";
   if (link.noteId) return `/subjects/${subjectId}/notes/${link.noteId}${q}`;
-  if (link.sourceId) return `/subjects/${subjectId}/sources/${link.sourceId}${q}`;
+  // A scanned source's link lands on the page card beside its picture (scan-reading.md 6).
+  const hash = link.scan && link.page && Number.isInteger(link.page) && link.page > 0 ? `#page-${link.page}` : "";
+  if (link.sourceId) return `/subjects/${subjectId}/sources/${link.sourceId}${q}${hash}`;
   return null;
 }
 
@@ -57,18 +63,20 @@ export async function toDeckCards(repo: Repo, cards: Flashcard[], ctx: Pick<DayC
   const subjects = [...new Set(cards.map((c) => c.subjectId))];
   const noteTitles = new Map<string, string>();
   const fileNames = new Map<string, string>();
+  const scanned = new Set<string>();
   await Promise.all(subjects.map(async (sid) => {
     const needNotes = cards.some((c) => c.subjectId === sid && c.noteId);
     const needFiles = cards.some((c) => c.subjectId === sid && c.sourceId);
     const [notes, files] = await Promise.all([needNotes ? repo.listNotes(sid) : [], needFiles ? repo.listSources(sid) : []]);
     notes.forEach((n) => noteTitles.set(n.id, n.title || "Untitled note"));
-    files.forEach((f) => fileNames.set(f.id, f.fileName));
+    files.forEach((f) => { fileNames.set(f.id, f.fileName); if (isScanSource(f)) scanned.add(f.id); });
   }));
   return cards.map((c) => {
     let source: CardSourceInfo;
-    const href = passageHref(c.subjectId, { noteId: c.noteId, sourceId: c.sourceId, chunkId: c.chunkId, cardId: c.id });
+    const scan = !!c.sourceId && scanned.has(c.sourceId);
+    const href = passageHref(c.subjectId, { noteId: c.noteId, sourceId: c.sourceId, chunkId: c.chunkId, cardId: c.id, page: c.page, scan });
     if (c.noteId && href) source = { kind: "note", title: noteTitles.get(c.noteId) ?? "Untitled note", href };
-    else if (c.sourceId && href) source = { kind: "file", title: fileNames.get(c.sourceId) ?? "Lecture file", page: c.page, href };
+    else if (c.sourceId && href) source = { kind: "file", title: fileNames.get(c.sourceId) ?? "Lecture file", page: c.page, href, ...(scan ? { scan } : {}) };
     else source = c.origin === "manual" ? { kind: "manual" } : { kind: "deleted" };
     return {
       id: c.id, subjectId: c.subjectId, front: c.front, back: c.back, quote: c.sourceQuote, edited: c.edited, createdAt: c.createdAt,

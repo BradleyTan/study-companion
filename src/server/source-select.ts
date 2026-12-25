@@ -1,7 +1,8 @@
 import "server-only";
 import { fitsOneSet, isCovered, pageStats, pageStatsFromCounts, seriesNext, type PageRange, type PageStats } from "@/lib/page-range";
+import { isScanSource } from "@/lib/scan/run";
 import { syncNoteChunks } from "./passages";
-import type { ChunkRow, Repo } from "./repo/types";
+import type { ChunkRow, Repo, SourceKind } from "./repo/types";
 
 // Picking the passages a generation reads, shared by "Make flashcards" and "Make a quiz"
 // (flashcards.md "Long files", quiz-builder.md "Page ranges"): the dialogs' source lists with
@@ -10,7 +11,9 @@ import type { ChunkRow, Repo } from "./repo/types";
 export type SourceOptions = {
   notes: { id: string; title: string; chars: number; updatedAt: string }[];
   files: {
-    id: string; name: string; kind: "pdf" | "pptx"; pageCount: number | null; status: string;
+    id: string; name: string; kind: SourceKind; pageCount: number | null; status: string;
+    /** Scanned PDFs and photo sets (Phase 2): pages read so far, for "8 of 12 pages read · read from scan". */
+    scan: { pageCount: number; read: number } | null;
     /** Characters per page (index 0 = page 1); null when the passages have no page numbers. Counts only, never text. */
     pageChars: number[] | null;
     /** Characters in passages without a page number (sent with every range). */
@@ -23,6 +26,7 @@ export type SourceOptions = {
 /** Notes and files for a dialog, with per-page character counts of ready files (never their text). */
 export async function sourceOptions(repo: Repo, subjectId: string, budget: number): Promise<SourceOptions> {
   const [notes, files, counts] = await Promise.all([repo.listNotes(subjectId), repo.listSources(subjectId), repo.listPageChars(subjectId)]);
+  const scans = new Map((await repo.scanCounts(files.filter(isScanSource).map((f) => f.id))).map((c) => [c.sourceId, c]));
   // Counts summed in the database, one query per dialog open (security review S2-9): never the passages' text.
   const bySource = new Map<string, typeof counts>();
   for (const r of counts) {
@@ -35,6 +39,7 @@ export async function sourceOptions(repo: Repo, subjectId: string, budget: numbe
     notes: notes.map((n) => ({ id: n.id, title: n.title || "Untitled note", chars: n.chars, updatedAt: n.updatedAt })),
     files: files.map((f, i) => ({
       id: f.id, name: f.fileName, kind: f.kind, pageCount: f.pageCount, status: f.extractStatus,
+      scan: isScanSource(f) ? { pageCount: scans.get(f.id)?.pageCount ?? f.pageCount ?? 0, read: scans.get(f.id)?.read ?? 0 } : null,
       pageChars: stats[i].pageChars, looseChars: stats[i].looseChars, fitsOneSet: fitsOneSet(stats[i].totalChars, budget),
     })),
   };
