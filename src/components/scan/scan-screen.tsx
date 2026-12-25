@@ -422,7 +422,8 @@ function Panel({ uid, titleRef, phase, pages, pageCount, quota, subject, onRun, 
   const title = (text: string, pop = false) => (
     <h2 ref={titleRef} id={`${uid}-panel`} tabIndex={-1} className={`text-2xl font-bold ${pop ? "pop-in" : ""}`}>{text}</h2>
   );
-  const back = <Link href={`/subjects/${subject.id}`} className="btn btn-ghost min-h-11">Back to {subject.name}</Link>;
+  const { play } = useSound();
+  const back = <Link href={`/subjects/${subject.id}`} className="btn btn-ghost min-h-11" onClick={() => play("click")}>Back to {subject.name}</Link>;
   const quotaRow = (
     <div className="flex flex-wrap items-center gap-2">
       <QuotaChip quota={quota} />
