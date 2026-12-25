@@ -21,6 +21,10 @@ export type MindmapNode = {
 export type MindmapGraph = { version: 1; nodes: MindmapNode[] };
 
 export type ChatMessage = { role: "system" | "user"; content: string };
+/** OpenAI-style content parts, for a vision request (a page picture as a base64 data URL). */
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+/** A message to a provider: plain text, or text plus pictures (reading scans). */
+export type AiMessage = ChatMessage | { role: "user"; content: ContentPart[] };
 
 /** A quiz question that passed validation, linked to the student's own passage. */
 export type GeneratedQuestion = {
