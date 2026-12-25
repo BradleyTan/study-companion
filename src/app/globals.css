@@ -491,6 +491,38 @@ dialog.form-sheet[open] { animation: slide-in-up 250ms ease-out; }
 .steps > li + li { margin-top: 0.35rem; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
 .offline-banner { background: var(--highlight); color: var(--on-colour); border: 2px solid var(--ink); border-radius: 8px; padding: 0.4rem 0.75rem; font-weight: 700; }
+
+/* ---- Phase 2: exam countdown and progress dashboard (progress.md) ---- */
+.exam-chip { gap: 0.35rem; }
+.chip-exam-done { border-style: dashed; }
+.exam-chip-btn { min-height: 44px; padding: 0.25rem 0.85rem; font-size: 0.9rem; cursor: pointer; box-shadow: 2px 2px 0 var(--shadow); }
+.exam-chip-btn:hover { box-shadow: 3px 3px 0 var(--shadow); }
+.exam-chip-btn:active { box-shadow: 0 0 0 var(--shadow); transform: translate(2px, 2px); }
+.stat { display: flex; flex-direction: column; gap: 0.25rem; min-height: 112px; padding: 0.9rem 1rem; position: relative; }
+.stat-value { font-size: 28px; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+.week-dot { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 999px; border: 1.5px solid var(--ink); font-size: 9px; line-height: 1; color: var(--on-colour); }
+.week-dot-active { background: var(--highlight); }
+.week-dot-today { border-width: 2.5px; }
+.week-dot-future { border-style: dashed; border-color: var(--ink-soft); }
+.suggestion-row { display: flex; align-items: center; gap: 0.6rem; min-height: 48px; padding: 0.45rem 0.5rem; border-top: 1.5px solid var(--rule); color: var(--ink); }
+.suggestion-row:hover, .suggestion-row:focus-visible { background: color-mix(in srgb, var(--highlight) 25%, transparent); }
+.suggestion-row:active { transform: translate(2px, 2px); }
+.prog-row { display: flex; align-items: center; gap: 0.75rem; min-height: 64px; padding: 0.5rem; border-radius: 8px; color: var(--ink); }
+.prog-row:hover, .prog-row:focus-visible { background: color-mix(in srgb, var(--highlight) 25%, transparent); }
+.hbar { box-sizing: content-box; height: 14px; background: var(--subject); border: 2px solid var(--ink); border-radius: 4px; }
+.day-col { cursor: pointer; outline: none; }
+.day-col:focus-visible .day-col-ring { stroke: var(--focus); stroke-width: 3; }
+.day-col-bg { transition: opacity 120ms ease; }
+.bar-grow { transform-box: fill-box; transform-origin: 50% 100%; animation: bar-grow 350ms cubic-bezier(.3, 1.8, .5, 1) both; }
+@keyframes bar-grow { from { transform: scaleY(0); } }
+.qbar { box-sizing: border-box; width: 14px; background: var(--subject); border: 2px solid var(--ink); border-bottom: 0; transform-origin: 50% 100%; animation: bar-grow 350ms cubic-bezier(.3, 1.8, .5, 1) both; }
+@media (max-width: 639px) { .qbar { width: 12px; } }
+.data-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.data-table caption { text-align: left; font-weight: 700; padding-bottom: 0.35rem; }
+.data-table th, .data-table td { border-bottom: 1.5px solid var(--rule); padding: 0.35rem 0.4rem; text-align: left; }
+.data-table thead th { border-bottom: 2px solid var(--ink); }
+.milestone { position: absolute; top: -12px; right: 10px; padding: 0.1rem 0.6rem; rotate: 3deg; font-size: 0.85rem; font-weight: 700; color: var(--on-colour);
+  background: color-mix(in srgb, var(--highlight) 85%, transparent); border-radius: 2px; }
 }
 
 /* Focus mode (timer.md, design-system.md "Focus mode"): while a focus round runs or is paused,

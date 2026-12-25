@@ -1,38 +1,75 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { daysUntil, EXAM_COPY, isExamDate } from "@/lib/progress/exam";
 import { COLOUR_NAMES, SUBJECT_COLOURS, SUBJECT_EMOJIS, type SubjectColour } from "@/lib/subjects";
 import { createSubject, updateSubject } from "@/server/actions/subjects";
+import { CountdownChip } from "./progress/countdown-chip";
 import { useSound } from "./sound-provider";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 
-type Initial = { id?: string; name: string; colour: SubjectColour; emoji: string };
+type Initial = { id?: string; name: string; colour: SubjectColour; emoji: string; examDate?: string | null };
 
-export function SubjectFormDialog({ open, onClose, initial }: { open: boolean; onClose: () => void; initial?: Initial }) {
+/** Today in this browser, as a fallback when the page didn't pass the student's local day. */
+function browserToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function SubjectFormDialog({ open, onClose, initial, todayKey, focusExam = false }: {
+  open: boolean;
+  onClose: () => void;
+  initial?: Initial;
+  /** The student's local day (profile time zone), for the countdown preview. */
+  todayKey?: string;
+  /** Opened from the countdown chip or "+ Exam date": start in the date field. */
+  focusExam?: boolean;
+}) {
   const editing = Boolean(initial?.id);
   const [name, setName] = useState(initial?.name ?? "");
   const [colour, setColour] = useState<SubjectColour>(initial?.colour ?? "sky");
   const [emoji, setEmoji] = useState(initial?.emoji ?? SUBJECT_EMOJIS[0]);
+  const [examDate, setExamDate] = useState(initial?.examDate ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [examError, setExamError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const { play } = useSound();
   const router = useRouter();
+  const examRef = useRef<HTMLInputElement>(null);
+  const today = todayKey ?? browserToday();
+  const past = examDate !== "" && isExamDate(examDate) && daysUntil(examDate, today) < 0;
+
+  useEffect(() => {
+    if (open && focusExam) requestAnimationFrame(() => examRef.current?.focus());
+  }, [open, focusExam]);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (examDate !== "" && !isExamDate(examDate)) {
+      setExamError(EXAM_COPY.invalid);
+      play("boop");
+      examRef.current?.focus();
+      return;
+    }
     start(async () => {
-      const input = { name, colour, emoji };
-      const res = editing ? await updateSubject(initial!.id!, input) : await createSubject(input);
-      if (!res.ok) {
-        setError(res.error);
+      const input = { name, colour, emoji, examDate };
+      const res = await (editing ? updateSubject(initial!.id!, input) : createSubject(input)).catch(() => null);
+      if (!res || !res.ok) {
+        if (!res) setExamError(EXAM_COPY.saveFailed);
+        else if (res.error === EXAM_COPY.invalid) setExamError(res.error);
+        else setError(res.error);
         play("boop");
         return;
       }
       play("pop");
       setError(null);
+      setExamError(null);
       onClose();
-      if (!editing) setName("");
+      if (!editing) {
+        setName("");
+        setExamDate("");
+      }
       router.refresh();
     });
   }
@@ -40,14 +77,15 @@ export function SubjectFormDialog({ open, onClose, initial }: { open: boolean; o
   return (
     <Dialog open={open} onClose={onClose} title={editing ? "Edit subject" : "New subject"}>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <div aria-hidden="true" className="sticker flex items-center gap-3 p-3 on-colour" style={{ background: SUBJECT_COLOURS[colour] }}>
+        <div aria-hidden="true" className="sticker flex flex-wrap items-center gap-x-3 gap-y-1 p-3 on-colour" style={{ background: SUBJECT_COLOURS[colour] }}>
           <span className="text-3xl">{emoji}</span>
-          <span className="truncate text-lg font-bold">{name.trim() || "Subject name"}</span>
+          <span className="min-w-0 flex-1 truncate text-lg font-bold">{name.trim() || "Subject name"}</span>
+          {isExamDate(examDate) && <CountdownChip examDate={examDate} todayKey={today} pastToo />}
         </div>
         <div className="field">
           <label htmlFor="subject-name">Name</label>
           <input
-            id="subject-name" className="input" value={name} maxLength={60} required autoFocus
+            id="subject-name" className="input" value={name} maxLength={60} required autoFocus={!focusExam}
             placeholder="e.g. Biology 101" onChange={(e) => setName(e.target.value)}
             aria-invalid={Boolean(error)} aria-describedby={error ? "subject-error" : undefined}
           />
@@ -80,6 +118,26 @@ export function SubjectFormDialog({ open, onClose, initial }: { open: boolean; o
             ))}
           </div>
         </fieldset>
+        <div className="field">
+          <label htmlFor="subject-exam">{EXAM_COPY.label}</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={examRef} id="subject-exam" type="date" className="input sm:w-[220px]" value={examDate} min="2000-01-01" max="2100-12-31"
+              onChange={(e) => { setExamDate(e.target.value); setExamError(null); }}
+              aria-invalid={Boolean(examError)} aria-describedby={examError ? "subject-exam-hint subject-exam-error" : "subject-exam-hint"}
+            />
+            {examDate !== "" && (
+              <button
+                type="button" className="btn btn-ghost btn-sm min-h-11"
+                onClick={() => { play("click"); setExamDate(""); setExamError(null); examRef.current?.focus(); }}
+              >
+                {EXAM_COPY.remove}
+              </button>
+            )}
+          </div>
+          <p id="subject-exam-hint" className="hint">{past ? EXAM_COPY.pastHint : EXAM_COPY.hint}</p>
+          {examError && <p id="subject-exam-error" role="alert" className="error-text">{examError}</p>}
+        </div>
         {error && <p id="subject-error" role="alert" className="error-text">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXAM_COPY, isExamDate } from "./progress/exam";
 import { safeTimeZone } from "./srs/due";
 import { MAX_PLANNED_SEC, MIN_LOG_SEC, RANGES } from "./timer/machine";
 import { COLOUR_NAMES, SUBJECT_EMOJIS } from "./subjects";
@@ -10,6 +11,10 @@ export const subjectInput = z.object({
   name: z.string().trim().min(1, "Give your subject a name.").max(60, "Keep the name under 60 characters."),
   colour: z.enum(COLOUR_NAMES as [string, ...string[]]),
   emoji: z.enum(SUBJECT_EMOJIS as unknown as [string, ...string[]]),
+  // Phase 2 (progress.md §3): empty → null; left out → keep the stored date.
+  examDate: z.string().max(10, EXAM_COPY.invalid).nullish()
+    .transform((v) => (v === undefined ? undefined : v ? v : null))
+    .refine((v) => v == null || isExamDate(v), EXAM_COPY.invalid),
 });
 export type SubjectInput = z.infer<typeof subjectInput>;
 

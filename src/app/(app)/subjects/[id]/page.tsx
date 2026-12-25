@@ -15,6 +15,7 @@ import { id as idSchema } from "@/lib/validation";
 import { quotaFor } from "@/server/ai";
 import { subjectDue } from "@/server/cards";
 import { subjectQuizSummary } from "@/server/quiz";
+import { todayKeyFor } from "@/server/progress";
 import { getRepo } from "@/server/session";
 import { nextForSubject } from "@/server/timetable";
 import { nowMs } from "@/lib/time";
@@ -32,6 +33,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
   const repo = await getRepo();
   const subject = await repo.getSubject(id);
   if (!subject) notFound();
+  const todayKey = todayKeyFor((await repo.getProfile().catch(() => null))?.timezone ?? "UTC", nowMs());
   const [notes, sources, due, mindmap, quiz, chat, next] = await Promise.all([
     repo.listNotes(id),
     repo.listSources(id),
@@ -51,7 +53,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
 
   return (
     <div className="flex flex-col gap-8" style={subjectStyle(subject.colour)}>
-      <SubjectHeader subject={subject} />
+      <SubjectHeader subject={subject} todayKey={todayKey} />
       {empty && <StartHere subjectId={id} />}
       <StudyTools empty={empty} subjectId={id} due={due?.total ?? null} cards={due?.cards ?? null} mindmapUpdatedAt={mindmap === undefined ? undefined : mindmap?.createdAt ?? null} quiz={quiz} chat={chat} />
       {quiz && <WeakStrip subjectId={id} count={quiz.weak.count} names={quiz.weak.names} />}

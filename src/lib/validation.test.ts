@@ -14,6 +14,20 @@ describe("subjectInput", () => {
     expect(subjectInput.safeParse({ name: "Bio", colour: "red", emoji: "🧬" }).success).toBe(false);
     expect(subjectInput.safeParse({ name: "Bio", colour: "sky", emoji: "<script>" }).success).toBe(false);
   });
+  it("exam date: empty clears, left out keeps, real dates 2000–2100 only (progress.md §3)", () => {
+    const base = { name: "Bio", colour: "sky", emoji: "🧬" };
+    expect(subjectInput.parse({ ...base, examDate: "" }).examDate).toBeNull();
+    expect(subjectInput.parse({ ...base, examDate: null }).examDate).toBeNull();
+    expect(subjectInput.parse(base).examDate).toBeUndefined();
+    expect(subjectInput.parse({ ...base, examDate: "2027-01-15" }).examDate).toBe("2027-01-15");
+    expect(subjectInput.parse({ ...base, examDate: "2020-05-01" }).examDate).toBe("2020-05-01"); // a past date is fine
+    for (const bad of ["2027-02-30", "1999-12-31", "2101-01-01", "15/01/2027", "2027-01-15T00:00", "x".repeat(500)]) {
+      const r = subjectInput.safeParse({ ...base, examDate: bad });
+      expect(r.success).toBe(false);
+      expect(r.error?.issues[0].message).toBe("That doesn't look like a date. Try again or leave it empty.");
+    }
+    expect(subjectInput.safeParse({ ...base, examDate: 20270115 }).success).toBe(false);
+  });
 });
 
 describe("uploadRequest", () => {

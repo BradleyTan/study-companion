@@ -15,10 +15,14 @@ export type Subject = {
   name: string;
   colour: SubjectColour;
   emoji: string;
+  /** Phase 2: the main exam ("YYYY-MM-DD"), for the countdown and study suggestions. */
+  examDate: string | null;
   createdAt: string;
   noteCount: number;
   sourceCount: number;
 };
+
+export type SubjectInputRow = { name: string; colour: SubjectColour; emoji: string; examDate?: string | null };
 
 export type NoteSummary = { id: string; subjectId: string; title: string; preview: string; updatedAt: string; /** Length of title + text. */ chars: number };
 export type Note = NoteSummary & { contentJson: Record<string, unknown>; contentText: string };
@@ -305,11 +309,14 @@ export interface Repo {
   readonly userId: string;
   listSubjects(): Promise<Subject[]>;
   getSubject(id: string): Promise<Subject | null>;
-  createSubject(input: { name: string; colour: SubjectColour; emoji: string }): Promise<Subject>;
-  updateSubject(id: string, input: { name: string; colour: SubjectColour; emoji: string }): Promise<void>;
+  createSubject(input: SubjectInputRow): Promise<Subject>;
+  /** `examDate` left out keeps the stored date; null clears it. */
+  updateSubject(id: string, input: SubjectInputRow): Promise<void>;
   deleteSubject(id: string): Promise<void>;
 
   listNotes(subjectId: string): Promise<NoteSummary[]>;
+  /** Phase 2 (progress): whether the subject has a note with any title or text. Reads no note text. */
+  hasWrittenNote(subjectId: string): Promise<boolean>;
   getNote(id: string): Promise<Note | null>;
   createNote(subjectId: string): Promise<{ id: string }>;
   updateNote(id: string, input: { title: string; contentJson: Record<string, unknown>; contentText: string }): Promise<{ updatedAt: string }>;
@@ -354,6 +361,8 @@ export interface Repo {
   countIntroducedSince(sinceIso: string): Promise<number>;
   /** Any grades since this instant (for "All caught up for today"). */
   countReviewsSince(sinceIso: string): Promise<number>;
+  /** Phase 2 (streak): when each review since this instant happened, timestamps only, oldest first. */
+  listReviewTimes(sinceIso: string): Promise<string[]>;
 
   getMindmap(subjectId: string): Promise<Mindmap | null>;
   /** Creates or replaces the subject's map (a regenerate resets createdAt). */
@@ -450,6 +459,8 @@ export interface Repo {
   addStudySession(input: NewStudySession): Promise<{ session: StudySession; created: boolean }>;
   /** Phases that ended at or after this instant, oldest first. */
   listStudySessions(filter: { endedSince: string }): Promise<StudySession[]>;
+  /** Phase 2 (streak): when each focus round since this instant ended, timestamps only, oldest first. */
+  listFocusTimes(sinceIso: string): Promise<string[]>;
 
   // ---- Step 4 part 2: timetable and calendar link ----
   /** Live slots (not deleted), oldest first. */
