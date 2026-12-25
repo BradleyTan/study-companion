@@ -17,6 +17,16 @@ describe("cleanScanText", () => {
     expect(out.endsWith("word")).toBe(true);
     expect(cleanScanText("x".repeat(9000)).length).toBe(8000);
   });
+
+  it("stays linear on long runs of spaces inside a line (SR-6: 14 s before the fix)", () => {
+    const hostile = `a${" ".repeat(100_000)}b\n${"\t ".repeat(50_000)}c   \n`;
+    const t = performance.now();
+    const out = cleanScanText(hostile, 300_000);
+    expect(performance.now() - t).toBeLessThan(200);
+    expect(out.startsWith("a ")).toBe(true);
+    expect(out.endsWith("c")).toBe(true);
+    expect(normaliseScanReply({ text: `x${" ".repeat(99_000)}y` })?.text.length).toBeLessThanOrEqual(8000);
+  });
 });
 
 describe("normaliseScanReply (untrusted model output)", () => {

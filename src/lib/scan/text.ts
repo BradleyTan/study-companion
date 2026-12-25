@@ -12,6 +12,13 @@ export const scanReply = z.object({ text: z.string().max(100_000) });
 // isolates (which can make shown text read differently from what is stored), line/paragraph separators.
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb]/g;
 
+/** A line without its trailing spaces and tabs. */
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+  return end === line.length ? line : line.slice(0, end);
+}
+
 /**
  * One page's text, cleaned: newlines normalised, unsafe characters removed, trailing spaces
  * trimmed, runs of blank lines kept to one, at most `max` characters (cut at a line or word end
@@ -21,7 +28,9 @@ export function cleanScanText(raw: string, max = PAGE_TEXT_MAX): string {
   let s = raw
     .replace(/\r\n?|\u2028|\u2029/g, "\n")
     .replace(UNSAFE, "")
-    .replace(/[ \t]+$/gm, "")
+    // Linear (security review SR-6): /[ \t]+$/gm backtracks quadratically on a long run of
+    // spaces inside a line (100,000 spaces took 14 s of CPU).
+    .split("\n").map(trimLineEnd).join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (s.length > max) {
