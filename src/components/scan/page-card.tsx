@@ -63,7 +63,16 @@ export function PageCard({ sourceId, page, run, mark, picture, readsLeft, busy, 
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const markRef = useRef<HTMLElement>(null);
   const [faded, setFaded] = useState(false);
+  // After an async save the read view (and its "Fix text" button) may commit after the next
+  // frame, so focus moves once it is on screen rather than in a requestAnimationFrame.
+  const focusFixNext = useRef(false);
   const state = pageStateOf(page, run);
+
+  useEffect(() => {
+    if (editing || !focusFixNext.current) return;
+    focusFixNext.current = false;
+    fixRef.current?.focus();
+  }, [editing, page]);
 
   useEffect(() => {
     const el = markRef.current;
@@ -107,11 +116,11 @@ export function PageCard({ sourceId, page, run, mark, picture, readsLeft, busy, 
       return;
     }
     play("pop");
+    focusFixNext.current = true;
     setPopped(true);
     setEditing(false);
     onSaved(res.page);
     toast(`Page ${n} saved`);
-    requestAnimationFrame(() => fixRef.current?.focus());
   }
 
   const act = async (fn: (page: number) => Promise<void>) => {
