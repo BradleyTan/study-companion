@@ -526,7 +526,14 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
         for (const r of data ?? []) if (!photoSets.has(r.source_id as string)) pictures += r.image_bytes as number;
         if (!data || data.length < 1000) break;
       }
-      return { countSince: log.count ?? 0, totalBytes: (sources.data ?? []).reduce((n, r) => n + (r.size_bytes as number), 0) + pictures };
+      // What is really stored under the student's folder counts too (security review SR-1): an
+      // uploaded picture that was never checked, or a file whose sources row was deleted directly,
+      // has no row with its size. Server-only function (it reads storage.objects).
+      const stored = await admin().rpc("storage_bytes_used", { p_user_id: userId });
+      fail(stored.error, "uploadStats");
+      const rows = (sources.data ?? []).reduce((n, r) => n + (r.size_bytes as number), 0) + pictures;
+      const storedBytes = Number(stored.data ?? 0);
+      return { countSince: log.count ?? 0, totalBytes: Math.max(rows, storedBytes), rowBytes: rows, storedBytes };
     },
     async recordUpload(bytes) {
       fail((await admin().from("upload_log").insert({ user_id: userId, bytes })).error, "recordUpload");

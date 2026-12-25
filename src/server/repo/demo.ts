@@ -240,7 +240,10 @@ export function demoRepo(userId: string): Repo {
       const countSince = store.uploadLog.filter((l) => l.userId === userId && l.at >= sinceIso).length;
       // Page pictures of scanned PDFs count too (a photo set's pictures are its size already).
       const pictures = mine.filter((s) => s.kind !== "photos").flatMap((s) => store.scanPages.get(s.id) ?? []).reduce((n, p) => n + p.imageBytes, 0);
-      return { countSince, totalBytes: mine.reduce((n, s) => n + s.sizeBytes, 0) + pictures };
+      // Files really stored under the student's folder count too (security review SR-1).
+      const stored = [...store.files].reduce((n, [path, bytes]) => (path.startsWith(`${userId}/`) ? n + bytes.byteLength : n), 0);
+      const rowBytes = mine.reduce((n, s) => n + s.sizeBytes, 0) + pictures;
+      return { countSince, totalBytes: Math.max(rowBytes, stored), rowBytes, storedBytes: stored };
     },
     async recordUpload() {
       store.uploadLog.push({ userId, at: now() });

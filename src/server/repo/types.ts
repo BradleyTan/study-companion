@@ -368,8 +368,8 @@ export interface Repo {
   updateSource(id: string, patch: Partial<Pick<Source, "extractStatus" | "extractError" | "pageCount" | "sizeBytes" | "origin">>): Promise<void>;
   deleteSource(id: string): Promise<{ storagePath: string } | null>;
   replaceSourceChunks(sourceId: string, subjectId: string, chunks: Chunk[]): Promise<void>;
-  /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now (files and page pictures). */
-  uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number }>;
+  /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now (files and page pictures; at least the bytes really in the student's Storage folder). */
+  uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number; rowBytes: number; storedBytes: number }>;
   recordUpload(bytes: number): Promise<void>;
 
   /** Passages, in reading order. */
