@@ -88,7 +88,16 @@ export function ScanScreen({ subject, source, initialPages, initialQuota, mark, 
 
   const summary = summaryOf(pages);
   const pageCount = pages.length;
-  const focusTitle = () => requestAnimationFrame(() => titleRef.current?.focus());
+  // The panel's title is a new element in each phase, and after an await the new phase can
+  // commit after the next frame (or after a router.refresh render that still shows the old
+  // phase): the focus moves when the commit that changed the phase is on screen.
+  const wantTitleFocus = useRef(false);
+  const focusTitle = () => { wantTitleFocus.current = true; requestAnimationFrame(() => titleRef.current?.focus()); };
+  useEffect(() => {
+    if (!wantTitleFocus.current) return;
+    wantTitleFocus.current = false;
+    titleRef.current?.focus();
+  }, [phase]);
   const focusPage = (n: number | undefined) => { if (n) requestAnimationFrame(() => headings.current.get(n)?.focus()); };
   const registerHeading = useCallback((n: number, el: HTMLHeadingElement | null) => { headings.current.set(n, el); }, []);
   const updatePage = (view: ScanPageView) => setPages((list) => list.map((p) => (p.page === view.page ? view : p)));
@@ -186,7 +195,8 @@ export function ScanScreen({ subject, source, initialPages, initialQuota, mark, 
   async function readOne(n: number, again = false): Promise<PageOutcome | { stop: StopReason; missed?: boolean }> {
     try {
       const pic = again ? "ok" : await pictureFor(n);
-      if (typeof pic === "object") return pic;
+      // A page whose picture couldn't be saved is still waiting and used no read ("Page 7 didn't use a read.").
+      if (typeof pic === "object") return pic.stop === "busy" ? { ...pic, missed: true } : pic;
       const res = await readScanPage({ sourceId: source.id, page: n, runId: runIdRef.current, again, blank: pic === "blank" });
       if (!res.ok) return { stop: "busy", missed: true };
       return applyResult(n, res.result);
