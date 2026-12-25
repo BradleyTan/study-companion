@@ -56,6 +56,16 @@ select pg_temp.check(not has_column_privilege('authenticated', 'public.calendar_
 select pg_temp.check(not exists (select from pg_policy where polrelid = 'public.calendar_links'::regclass), 'calendar_links has no student policy');
 select pg_temp.check(not has_function_privilege('authenticated', 'public.enforce_timetable_slot_cap()', 'execute'), 'students cannot call the timetable slot cap trigger function');
 select pg_temp.check(has_column_privilege('authenticated', 'public.profiles', 'week_start', 'update'), 'students can save the week start');
+-- Phase 2 scan reading: page rows are read-only to students (the server writes them with the
+-- secret key pinned to the student); the run lock and quota stay server-written too.
+select pg_temp.check(has_table_privilege('authenticated', 'public.source_pages', 'select'), 'students can read source_pages');
+select pg_temp.check(not has_table_privilege('authenticated', 'public.source_pages', 'insert') and not has_table_privilege('authenticated', 'public.source_pages', 'update')
+  and not has_table_privilege('authenticated', 'public.source_pages', 'delete') and not has_table_privilege('authenticated', 'public.source_pages', 'truncate'), 'students cannot write source_pages');
+select pg_temp.check(not has_table_privilege('anon', 'public.source_pages', 'select'), 'anon cannot read source_pages');
+select pg_temp.check(exists (select from pg_policy where polrelid = 'public.source_pages'::regclass and polcmd = 'r')
+  and not exists (select from pg_policy where polrelid = 'public.source_pages'::regclass and polcmd <> 'r'), 'source_pages has only a read policy');
+select pg_temp.check(not exists (select from pg_policy where polrelid = 'public.sources'::regclass and polcmd in ('w', '*', 'a')), 'sources has no student insert or update policy (the reading lock is server-written)');
+select pg_temp.check((select 'image/jpeg' = any(allowed_mime_types) and not ('image/svg+xml' = any(allowed_mime_types)) from storage.buckets where id = 'sources'), 'the sources bucket takes JPEG page pictures but never SVG');
 -- Every table in public has RLS on, and anon can't read or call anything there (the stub grants
 -- like Supabase does by default, so this catches a table or function a migration forgot).
 select pg_temp.check(c.relrowsecurity, 'RLS is on for ' || c.relname)
