@@ -97,7 +97,8 @@ export function PageCard({ sourceId, page, run, mark, picture, readsLeft, busy, 
     setSaveError(null);
     setDiscard(false);
     setEditing(true);
-    requestAnimationFrame(() => areaRef.current?.focus());
+    // Caret at the end, so fixing starts where the text stops (Chrome puts it at the start).
+    requestAnimationFrame(() => { const a = areaRef.current; if (!a) return; a.focus(); a.setSelectionRange(a.value.length, a.value.length); });
   };
   const cancelEdit = () => {
     if (draft !== page.text && !discard) { setDiscard(true); return; }

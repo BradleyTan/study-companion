@@ -174,6 +174,7 @@ test("photos: problem photos, take-photo only on touch, keyboard fixing, and del
   await page.keyboard.press("Escape");
   await expect(card.locator("textarea")).toHaveCount(0);
   await card.getByRole("button", { name: "Fix text on page 1" }).click();
+  await expect(area).toBeFocused(); // focus moves a frame later; typing before it lands goes nowhere
   await page.keyboard.type(" Henry VIII");
   await page.keyboard.press("Escape");
   await expect(card.getByText("Discard your changes?")).toBeVisible();
