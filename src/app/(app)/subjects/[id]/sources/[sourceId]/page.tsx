@@ -15,6 +15,14 @@ import { pageViews, scanPagesOf } from "@/server/scan";
 import { getRepo, requireUser } from "@/server/session";
 import type { Repo, Source, Subject } from "@/server/repo/types";
 
+/**
+ * Server Actions take the page's limit (readScanPage runs here). One page read can take up to
+ * ~200 s in the worst case (a 20 s Groq wait, two 60 s Groq timeouts, a 60 s Cloudflare timeout),
+ * so the limit is set explicitly to Vercel Hobby's maximum with Fluid compute (300 s): the quota
+ * settle in `finally` always runs before the platform stops the function (security review SR-4).
+ */
+export const maxDuration = 300;
+
 export async function generateMetadata({ params }: PageProps<"/subjects/[id]/sources/[sourceId]">): Promise<Metadata> {
   const { sourceId } = await params;
   if (!idSchema.safeParse(sourceId).success) return {};
