@@ -266,7 +266,14 @@ test("exam date dialog: keyboard open and focus return, out-of-range date, past-
   await expect(d).toBeHidden();
   const chip = page.getByRole("button", { name: /^Exam done, / });
   await expect(chip).toBeVisible();
+  // Remove date, then Cancel: nothing changes, and the next Edit still shows the saved date.
+  const past = iso(Date.now() - 3 * DAY);
   await chip.click();
+  await d.getByRole("button", { name: "Remove date" }).click();
+  await d.getByRole("button", { name: "Cancel" }).click();
+  await expect(d).toBeHidden();
+  await chip.click();
+  await expect(d.getByLabel("Exam date (optional)")).toHaveValue(past);
   await d.getByRole("button", { name: "Remove date" }).click();
   await expect(d.getByLabel("Exam date (optional)")).toBeFocused();
   await expect(d.getByLabel("Exam date (optional)")).toHaveValue("");
