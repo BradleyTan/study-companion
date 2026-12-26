@@ -27,6 +27,8 @@ export async function POST(req: Request) {
   if (!sameOrigin(req)) return NextResponse.json({ ok: false, error: "Not allowed." }, { status: 403, headers });
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ ok: false, error: "Send JSON." }, { status: 415, headers });
   if (!(await getCurrentUser())) return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401, headers });
+  // A declared size over the limit is refused before the body is read (security review PA-2).
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return NextResponse.json({ ok: false, error: "That request is too big." }, { status: 413, headers });
   const text = await req.text();
   if (text.length > MAX_BODY) return NextResponse.json({ ok: false, error: "That request is too big." }, { status: 413, headers });
   let body: unknown;
