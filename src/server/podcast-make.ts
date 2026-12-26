@@ -13,7 +13,7 @@ import {
 import { isScanSource } from "@/lib/scan/run";
 import { makePodcastInput } from "@/lib/validation";
 import { firstIssue, type ActionResult } from "./actions/result";
-import { appBudget, quotaFor, studentDay } from "./ai";
+import { appAllowanceLeft, appBudget, quotaFor, studentDay } from "./ai";
 import type { ChunkRow } from "./repo/types";
 import { getRepo } from "./session";
 import { sourceChunks } from "./source-select";
@@ -29,7 +29,7 @@ const PURGE_AFTER_MS = 10 * 60_000;
 export type MakePodcastResult =
   | { status: "made"; episodeId: string; title: string; lines: number; words: number; sampled: boolean; cached: boolean; underHalf: boolean; quota: Quota }
   | { status: "already"; episodeId: string; title: string; quota: Quota }
-  | { status: "too_short" | "limit" | "allowance" | "failed" | "not_configured" | "full" | "cancelled"; quota: Quota };
+  | { status: "too_short" | "limit" | "allowance" | "busy" | "failed" | "not_configured" | "full" | "cancelled"; quota: Quota };
 
 type ChunkMeta = { title: string; unit: "page" | "slide"; scan: boolean };
 
@@ -47,7 +47,7 @@ export async function makePodcast(raw: unknown, signal?: AbortSignal): Promise<A
   const subject = await repo.getSubject(subjectId);
   if (!subject) return { ok: false, error: "Subject not found." };
   const quota = () => quotaFor(repo, "podcast");
-  const result = async (r: { status: "too_short" | "limit" | "allowance" | "failed" | "not_configured" | "full" | "cancelled" }) => ({ ok: true as const, result: { ...r, quota: await quota() } });
+  const result = async (r: { status: "too_short" | "limit" | "allowance" | "busy" | "failed" | "not_configured" | "full" | "cancelled" }) => ({ ok: true as const, result: { ...r, quota: await quota() } });
 
   // 1. The passages of every ticked source, in the order ticked.
   const files = new Map((await repo.listSources(subjectId)).map((f) => [f.id, f]));
@@ -130,7 +130,7 @@ export async function makePodcast(raw: unknown, signal?: AbortSignal): Promise<A
     await repo.settleAi(day, "podcast", good, tokens.input, tokens.output);
   };
   // Refunded before the quota is read, so the chip shows the go given back.
-  const refunded = async (status: "too_short" | "allowance" | "failed" | "not_configured" | "full" | "cancelled") => { await settle(false); return result({ status }); };
+  const refunded = async (status: "too_short" | "allowance" | "busy" | "failed" | "not_configured" | "full" | "cancelled") => { await settle(false); return result({ status }); };
   try {
     let out;
     try {
@@ -139,7 +139,10 @@ export async function makePodcast(raw: unknown, signal?: AbortSignal): Promise<A
       if (e instanceof AiCancelled) return await refunded("cancelled");
       throw e;
     }
-    if (!out.ok) return await refunded(out.reason);
+    // Every provider said 429 while the app's own daily budget still has room: a per-minute limit
+    // (gpt-oss-120b allows ~8,000 tokens a minute, about one episode), so "busy, try in a minute",
+    // not "come back tomorrow" (podcast.md 6.2 "AI busy").
+    if (!out.ok) return await refunded(out.reason === "allowance" && (await appAllowanceLeft(repo, "podcast")) ? "busy" : out.reason);
     tokens = { input: out.inputTokens, output: out.outputTokens };
     if (JSON.stringify(out.raw).length <= MAX_CACHE_BYTES) await repo.putAiCache("podcast", hash, out.model, out.raw);
     // Lines that failed the checks were dropped, never replaced: under 6 teaching lines is "nothing to talk about".

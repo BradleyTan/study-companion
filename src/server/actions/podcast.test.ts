@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { demoRepo } from "../repo/demo";
+import { demoRepo, store } from "../repo/demo";
 import type { Repo } from "../repo/types";
 
 let repo: Repo;
@@ -134,6 +134,35 @@ describe("makePodcast", () => {
     expect(await used()).toBe(0);
     const r = await makePodcast(input(subjectId, noteId, { fresh: true }));
     expect(r.ok && r.result.status).toBe("limit");
+  });
+
+  it("a per-minute rate limit is 'busy' (try in a minute), not 'allowance', and gives the go back", async () => {
+    const { subjectId, noteId } = await setup();
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    vi.spyOn(timing, "sleep").mockResolvedValue();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 429, headers: { "retry-after": "45" } })));
+    const r = await makePodcast(input(subjectId, noteId));
+    expect(r.ok && r.result).toMatchObject({ status: "busy", quota: { used: 0, appAllowanceLeft: true } });
+    expect(await used()).toBe(0);
+    expect(await repo.listPodcasts(subjectId)).toHaveLength(0);
+  });
+
+  it("is 'allowance' once the app's own daily budget for the model is used up", async () => {
+    const { subjectId, noteId } = await setup();
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const before = new Map([...store.appUsage].map(([k, v]) => [k, { ...v }]));
+    store.appUsage.set(`${utcDay()}|openai/gpt-oss-120b`, { requests: 0, tokens: 10_000_000 });
+    try {
+      const r = await makePodcast(input(subjectId, noteId));
+      expect(r.ok && r.result).toMatchObject({ status: "allowance", quota: { used: 0, appAllowanceLeft: false } });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      // The demo store's app-wide budget is shared by every demo student: put it back.
+      store.appUsage.clear();
+      for (const [k, v] of before) store.appUsage.set(k, v);
+    }
   });
 
   it("cancel aborts the AI request, refunds the go and saves nothing", async () => {

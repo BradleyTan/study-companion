@@ -8,7 +8,7 @@ import { LENGTH_LABEL, PODCAST_LENGTHS, aboutMinutes, minutesOf, type PodcastLen
 import { fileRowLine } from "@/lib/scan/run";
 import { timeAgo } from "@/lib/time";
 import { MAX_PODCAST_PAGES } from "@/lib/validation";
-import { loadPodcastOptions, type PodcastOptions } from "@/server/actions/podcast";
+import { loadPodcastOptions, podcastQuota, type PodcastOptions } from "@/server/actions/podcast";
 import type { MakePodcastResult } from "@/server/podcast-make";
 import { useSound } from "../sound-provider";
 import { useActionToast } from "../ui/action-toast";
@@ -239,6 +239,9 @@ export function MakePodcastDialog({ subjectId, subjectName, open, onClose, prese
     abortRef.current = null;
     setPhase({ kind: "choose" });
     setStopped(true);
+    // If Sam and Jo had already finished, the episode is saved and the go used: show both.
+    router.refresh();
+    void podcastQuota().then((q) => setOpts((o) => (o ? { ...o, quota: q } : o))).catch(() => {});
   }
 
   function submit() {
@@ -409,6 +412,7 @@ export function MakePodcastDialog({ subjectId, subjectName, open, onClose, prese
     const msg: Record<Message["status"], { emoji: string; text: React.ReactNode }> = {
       limit: { emoji: "🌙", text: `You've made all ${r.quota.limit} podcasts for today. More tomorrow! Your episodes are ready to play any time.` },
       allowance: { emoji: "🌙", text: "Today's free AI allowance is used up. Try again tomorrow. Your episodes are safe." },
+      busy: { emoji: "🌀", text: "Sam and Jo are a bit busy right now. Try again in a minute. This one didn't use up a go." },
       failed: { emoji: "🌀", text: "The script got muddled. Try again. This one didn't use up a go." },
       too_short: { emoji: "✏️", text: "There isn't quite enough here for an episode. Add a paragraph or two, or tick another source. This one didn't use up a go." },
       already: { emoji: "🎧", text: <>You already have an episode from this exact text: <strong>{r.status === "already" ? r.title : ""}</strong>.</> },
@@ -426,7 +430,7 @@ export function MakePodcastDialog({ subjectId, subjectName, open, onClose, prese
         {r.status !== "already" && r.status !== "not_configured" && <div><QuotaChip quota={r.quota} /></div>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
           {r.status === "too_short" && <Button variant="primary" onClick={back}>Back</Button>}
-          {r.status === "failed" && <Button variant="primary" onClick={() => void generate()}>Try again</Button>}
+          {(r.status === "failed" || r.status === "busy") && <Button variant="primary" onClick={() => void generate()}>Try again</Button>}
           {r.status === "already" && (
             <>
               <Button variant="ghost" onClick={back}>Back</Button>
@@ -434,7 +438,7 @@ export function MakePodcastDialog({ subjectId, subjectName, open, onClose, prese
               <Link href={`/subjects/${subjectId}/podcasts/${r.episodeId}`} className="btn btn-primary" onClick={() => { play("click"); onClose(); setPhase({ kind: "loading" }); }}>Open it</Link>
             </>
           )}
-          {(r.status === "limit" || r.status === "allowance" || r.status === "full" || r.status === "not_configured" || r.status === "cancelled") && <Button onClick={close}>Close</Button>}
+          {(r.status === "limit" || r.status === "allowance" || r.status === "busy" || r.status === "full" || r.status === "not_configured" || r.status === "cancelled") && <Button onClick={close}>Close</Button>}
         </div>
       </div>
     );
