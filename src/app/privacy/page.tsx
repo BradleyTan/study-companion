@@ -21,7 +21,8 @@ export default function PrivacyPage() {
           <li>Your settings, like sound and theme.</li>
           <li>Your flashcards, the grades you give them when you review (to schedule the next review), and your mindmaps.</li>
           <li>Your quizzes, the answers you give (to score them and keep your list of weak topics), and your weak topics.</li>
-          <li>How many AI flashcards, quizzes, mindmaps and questions you made or asked each day (for the daily limit), and a copy of what the AI sent back, so the same text never uses up your allowance twice.</li>
+          <li>Your podcast episodes: the script Sam and Jo say, with the short quotes from your notes each line cites, the names of the notes and files it was made from, and its title. Your device (not our database) remembers where you got to in each episode and which voices and speed you picked for Sam and Jo.</li>
+          <li>How many AI flashcards, quizzes, mindmaps, podcasts and questions you made or asked each day (for the daily limit), and a copy of what the AI sent back, so the same text never uses up your allowance twice.</li>
           <li>Your questions and the answers in &ldquo;Ask your notes&rdquo;, with the short quotes from your notes each answer cites, and any &ldquo;Not right?&rdquo; feedback you give. You can clear a subject&apos;s chat at any time; we keep at most the latest 1,000 messages per subject.</li>
           <li>A list of numbers for each passage of your notes (an &ldquo;embedding&rdquo;), so &ldquo;Ask your notes&rdquo; can find the passages that match your question. These are worked out inside Supabase, with a model that runs there; your text isn&apos;t sent to anyone else for this.</li>
           <li>Your study timer rounds: when each focus round or break started and ended, how long you focused (pauses left out), whether it ran to the end, and which subject it was for. We use them for today&apos;s rounds and this week&apos;s study time. Rounds under a minute aren&apos;t saved. The timer&apos;s settings (round lengths, auto-start, quiet mode) are saved with your other settings.</li>
@@ -38,7 +39,7 @@ export default function PrivacyPage() {
 
         <h2>AI and your notes</h2>
         <p>
-          When you ask for flashcards, quizzes, mindmaps, study notes or answers from your notes, the relevant passages are sent to Groq, which runs the AI
+          When you ask for flashcards, quizzes, mindmaps, study notes, podcasts or answers from your notes, the relevant passages are sent to Groq, which runs the AI
           model (or to Cloudflare if Groq is busy). For &ldquo;Ask your notes&rdquo;, your question and the last few messages of that
           subject&apos;s chat go with them, so follow-up questions make sense. Neither keeps your text to train models; Groq may hold it for up to 30 days only to
           investigate abuse. We chose these providers because they don&apos;t use your notes for training. AI only runs when you ask for it.
@@ -63,7 +64,8 @@ export default function PrivacyPage() {
         <p>
           Read aloud uses the voices built into your device, so by default the text never leaves it. Some browsers also offer online
           voices; these are marked &ldquo;(online)&rdquo; in the voice list, and if you pick one your browser sends the text to its maker
-          (for example Google, Microsoft or Apple) to be spoken. StudyNest never sends it anywhere for read aloud.
+          (for example Google, Microsoft or Apple) to be spoken. StudyNest never sends it anywhere for read aloud. Podcasts play the
+          same way: Sam and Jo talk with your device&apos;s voices, and no audio is recorded or stored.
         </p>
 
         <h2>Timer notifications</h2>
