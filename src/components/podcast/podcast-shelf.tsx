@@ -34,7 +34,7 @@ export function SourcesLine({ sources, linked = false }: { sources: SourceView[]
   const one = (s: SourceView) => (
     <span key={`${s.kind}:${s.id}`}>
       {linked && s.href ? (
-        <Link href={s.href} className="inline-flex min-h-11 items-center font-bold underline underline-offset-2 [overflow-wrap:anywhere]" onClick={() => play("click")}>{s.title}</Link>
+        <Link href={s.href} className="inline-flex min-h-11 min-w-11 items-center justify-center font-bold underline underline-offset-2 [overflow-wrap:anywhere]" onClick={() => play("click")}>{s.title}</Link>
       ) : <strong className="[overflow-wrap:anywhere]">{s.title}</strong>}
       {sourceRangeText(s)}{s.scan ? " · read from scan" : ""}
       {s.deleted && <> <span className="chip">Source deleted</span></>}
