@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-25 · Fix: keep-awake ping on profiles
+- The first cron run (03:25 UTC) pinged `subjects` and `notes` fine, but `profiles` returned 400 because that table is keyed by `user_id`, not `id`. It now counts `user_id`.
+
 ## 2026-12-24 · Phase 2: progress dashboard and exam countdown
 - **Progress (new, `/progress`):** "Your progress" with Next exams (or Ideas for today), a stat row (streak with week dots and milestones, studied this week, due today, reviewed this week), a study-time chart (this week stacked by subject vs last week dashed, day picker with a live detail line, per-subject list, "See the numbers" table), quiz scores per subject (last 8, "Trending up"/"Steady", never a decline) and the top weak topics with Practise. Every section has its own empty and error state; loading skeletons; 375 px layout. Nav: "Progress" in the header and in the phone Menu. Spec `docs/design/screens/progress.md`.
 - **Exam date:** optional field in the subject dialog (live countdown preview, "Remove date", past dates allowed). Countdown chip on subject stickers and the subject header ("12 days to go", "Tomorrow", "Today — good luck!", "Exam done ✓" on the header for 14 days); "+ Exam date" on the subject header opens the dialog at the date field.
