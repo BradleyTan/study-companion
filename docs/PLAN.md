@@ -83,7 +83,7 @@ Polish pass, `docs/user-testing.md` (tester access, 20-minute task script, feedb
 Three changes from the first student test, on `claude/feedback-ai-quality-kgmile`: study notes made from a note, a file's pages or a public web page (`docs/design/screens/make-notes.md`); detailed mindmaps (a checked detail on every topic); exam-style flashcards. See section 3h.
 
 ### Phase 2 (started 2026-12-24)
-Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Built second (2026-12-25, waiting for review): **reading scans and handwritten notes** ("OCR": scanned PDFs and photo sets, `docs/design/screens/scan-reading.md`, section 3j). Next: **podcast audio**. Each goes Designer → Developer → QA → Security and stops for Bradley's review. See sections 3i and 3j.
+Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Built second (2026-12-25, waiting for review): **reading scans and handwritten notes** ("OCR": scanned PDFs and photo sets, `docs/design/screens/scan-reading.md`, section 3j). Next: **podcast audio** (spec: `docs/design/screens/podcast.md`). Each goes Designer → Developer → QA → Security and stops for Bradley's review. See sections 3i and 3j.
 
 ## 3a. Implementation decisions (Step 1)
 
