@@ -12,6 +12,7 @@ import { MAX_UPLOAD_BYTES } from "@/lib/validation";
 import { deleteSource, getDownloadUrl, processUpload, startUpload, uploadDemoFile } from "@/server/actions/sources";
 import type { Source } from "@/server/repo/types";
 import { MakeFlashcardsDialog } from "./flashcards/make-dialog";
+import { MakePodcastDialog } from "./podcast/make-podcast-dialog";
 import { MakeQuizDialog } from "./quiz/make-quiz-dialog";
 import { IMAGE_ACCEPT, isImageFile, PhotoTray } from "./scan/photo-tray";
 import { useSound } from "./sound-provider";
@@ -164,6 +165,9 @@ function SourceRow({ source, subjectName }: { source: Source; subjectName: strin
   const [quizzing, setQuizzing] = useState(false);
   const [everQuizzed, setEverQuizzed] = useState(false);
   const makeQuiz = () => { setEverQuizzed(true); setQuizzing(true); };
+  const [podcasting, setPodcasting] = useState(false);
+  const [everPodcast, setEverPodcast] = useState(false);
+  const makePodcast = () => { setEverPodcast(true); setPodcasting(true); };
   return (
     <li className="sticker-flat flex flex-wrap items-center gap-2 p-3" data-testid="source-row">
       {/* Line 1: type, name, size. Line 2: status, then the actions (polish.md P1-8). */}
@@ -194,7 +198,7 @@ function SourceRow({ source, subjectName }: { source: Source; subjectName: strin
             className="hidden sm:block"
             label={`More for ${source.fileName}`}
             items={[
-              ...(ready ? [{ label: "Make a quiz", onSelect: makeQuiz }] : []),
+              ...(ready ? [{ label: "Make a quiz", onSelect: makeQuiz }, { label: "Make a podcast", onSelect: makePodcast }] : []),
               { label: "Delete", onSelect: () => setConfirm(true), danger: true },
             ]}
           />
@@ -203,7 +207,7 @@ function SourceRow({ source, subjectName }: { source: Source; subjectName: strin
             label={`More for ${source.fileName}`}
             items={[
               { label: "Open", onSelect: openFile },
-              ...(ready ? [{ label: "Make flashcards", onSelect: make }, { label: "Make a quiz", onSelect: makeQuiz }] : []),
+              ...(ready ? [{ label: "Make flashcards", onSelect: make }, { label: "Make a quiz", onSelect: makeQuiz }, { label: "Make a podcast", onSelect: makePodcast }] : []),
               { label: "Delete", onSelect: () => setConfirm(true), danger: true },
             ]}
           />
@@ -215,6 +219,9 @@ function SourceRow({ source, subjectName }: { source: Source; subjectName: strin
       )}
       {everQuizzed && (
         <MakeQuizDialog subjectId={source.subjectId} subjectName={subjectName} open={quizzing} onClose={() => setQuizzing(false)} preset={{ type: "file", id: source.id }} />
+      )}
+      {everPodcast && (
+        <MakePodcastDialog subjectId={source.subjectId} subjectName={subjectName} open={podcasting} onClose={() => setPodcasting(false)} preset={{ sources: [{ type: "file", id: source.id }] }} />
       )}
     </li>
   );
@@ -249,6 +256,9 @@ function ScanRow({ source, subjectName, summary }: { source: Source; subjectName
   });
   const make = () => { setEverMade(true); setMaking(true); };
   const makeQuiz = () => { setEverQuizzed(true); setQuizzing(true); };
+  const [podcasting, setPodcasting] = useState(false);
+  const [everPodcast, setEverPodcast] = useState(false);
+  const makePodcast = () => { setEverPodcast(true); setPodcasting(true); };
   const go = (hash = "") => router.push(`${href}${hash}`);
   const open = photos ? [] : [{ label: "Open the original file", onSelect: openFile }];
   const del = { label: "Delete", onSelect: () => setConfirm(true), danger: true };
@@ -270,7 +280,7 @@ function ScanRow({ source, subjectName, summary }: { source: Source; subjectName
   } else if (state === "partial") {
     chips = <><span className="chip chip-ready">{summary.read} of {summary.pageCount} pages read</span><span className="chip">Read from scan</span></>;
     action = link("Read the rest", true, "#read");
-    menu = [{ label: "Check pages", onSelect: () => go() }, ...(ready ? [{ label: "Make flashcards", onSelect: make }, { label: "Make a quiz", onSelect: makeQuiz }] : []), ...open, del];
+    menu = [{ label: "Check pages", onSelect: () => go() }, ...(ready ? [{ label: "Make flashcards", onSelect: make }, { label: "Make a quiz", onSelect: makeQuiz }, { label: "Make a podcast", onSelect: makePodcast }] : []), ...open, del];
   } else if (state === "done") {
     chips = <><span className="chip chip-ready">Ready · {pages}</span><span className="chip">Read from scan</span></>;
     action = (
@@ -279,7 +289,7 @@ function ScanRow({ source, subjectName, summary }: { source: Source; subjectName
         {ready && <Button size="sm" className="hidden sm:inline-flex" onClick={make} aria-label={`Make flashcards from ${source.fileName}`}>Make flashcards</Button>}
       </>
     );
-    menu = [...(ready ? [{ label: "Make flashcards", onSelect: make }] : []), ...(ready ? [{ label: "Make a quiz", onSelect: makeQuiz }] : []), ...open, del];
+    menu = [...(ready ? [{ label: "Make flashcards", onSelect: make }] : []), ...(ready ? [{ label: "Make a quiz", onSelect: makeQuiz }, { label: "Make a podcast", onSelect: makePodcast }] : []), ...open, del];
   } else {
     chips = <span className="chip chip-bad">No words found yet</span>;
     action = link("See pages");
@@ -315,6 +325,9 @@ function ScanRow({ source, subjectName, summary }: { source: Source; subjectName
       )}
       {everQuizzed && (
         <MakeQuizDialog subjectId={source.subjectId} subjectName={subjectName} open={quizzing} onClose={() => setQuizzing(false)} preset={{ type: "file", id: source.id }} />
+      )}
+      {everPodcast && (
+        <MakePodcastDialog subjectId={source.subjectId} subjectName={subjectName} open={podcasting} onClose={() => setPodcasting(false)} preset={{ sources: [{ type: "file", id: source.id }] }} />
       )}
     </li>
   );

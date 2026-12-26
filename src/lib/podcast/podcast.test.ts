@@ -177,3 +177,14 @@ describe("prefs and position", () => {
     expect(carriesOn(null)).toBe(false);
   });
 });
+
+describe("page range wording for podcasts", async () => {
+  const { rangeHint } = await import("@/lib/page-range");
+  it("says Sam and Jo skim a wide range rather than 'will be spread'", () => {
+    const pages = Array.from({ length: 30 }, () => 2000);
+    expect(rangeHint(pages, 0, { from: 1, to: 20 }, "page", 10_000, "Sam and Jo").text).toBe("Sam and Jo will skim pages 1–20, a quick tour of the lot.");
+    expect(rangeHint(null, 0, { from: 1, to: 20 }, "page", 10_000, "Sam and Jo").text).toBe("Sam and Jo will skim the pages you pick.");
+    expect(rangeHint(pages, 0, { from: 1, to: 3 }, "page", 10_000, "Sam and Jo").text).toBe("Covers every passage on pages 1–3.");
+    expect(rangeHint(pages, 0, { from: 1, to: 20 }, "page", 10_000, "Cards").text).toBe("Cards will be spread across pages 1–20, a quick tour of the lot.");
+  });
+});
