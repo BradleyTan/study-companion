@@ -182,6 +182,31 @@ describe("makePodcast", () => {
     expect(await repo.listPodcasts(subjectId)).toHaveLength(0);
   });
 
+  it("a request cancelled in flight still counts its most tokens against the app-wide budget (security PA-1)", async () => {
+    const { subjectId, noteId } = await setup();
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const before = new Map(store.appUsage);
+    try {
+      const fetchMock = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const key = `${utcDay()}|openai/gpt-oss-120b`;
+      const tokensBefore = store.appUsage.get(key)?.tokens ?? 0;
+      const ctrl = new AbortController();
+      const pending = makePodcast(input(subjectId, noteId), ctrl.signal);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      ctrl.abort();
+      const r = await pending;
+      expect(r.ok && r.result.status).toBe("cancelled");
+      // At least a full reply (3,500) plus some prompt, never zero.
+      expect((store.appUsage.get(key)?.tokens ?? 0) - tokensBefore).toBeGreaterThan(3500);
+    } finally {
+      store.appUsage.clear();
+      for (const [k, v] of before) store.appUsage.set(k, v);
+    }
+  });
+
   it("a cancelled request before the AI call never reaches it", async () => {
     const { subjectId, noteId } = await setup();
     vi.stubEnv("GROQ_API_KEY", "test-key");

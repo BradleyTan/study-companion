@@ -40,7 +40,8 @@ export class AiRateLimited extends Error {
 export class AiUnavailable extends Error {}
 /** The caller aborted the request (podcast.md 5.2 "Cancel"): nothing is saved, the go is given back. */
 export class AiCancelled extends Error {
-  constructor() { super("cancelled"); }
+  /** `sent`: the request had already gone to the provider, so it may have used free allowance. */
+  constructor(public sent = false) { super("cancelled"); }
 }
 
 export function aiConfig() {
@@ -77,7 +78,7 @@ async function post(url: string, token: string, body: unknown, timeoutMs: number
       cache: "no-store",
     });
   } catch {
-    if (cancel?.aborted) throw new AiCancelled();
+    if (cancel?.aborted) throw new AiCancelled(true);
     throw new AiUnavailable("network");
   }
   if (res.status === 429 || res.status === 413) {
@@ -91,6 +92,7 @@ async function post(url: string, token: string, body: unknown, timeoutMs: number
   try {
     return (await res.json()) as OpenAiReply;
   } catch {
+    if (cancel?.aborted) throw new AiCancelled(true);
     throw new AiUnavailable("bad json envelope");
   }
 }

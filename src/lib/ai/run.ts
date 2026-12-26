@@ -30,6 +30,11 @@ export type AiTask<T> = {
   rateLimitWaitSec?: number;
 };
 
+/** The most a cancelled request could have used: its prompt (about 4 characters a token) and a full reply. */
+export function cancelledTokens(task: Pick<AiTask<unknown>, "messages" | "maxTokens">): number {
+  return Math.ceil(JSON.stringify(task.messages).length / 4) + task.maxTokens;
+}
+
 /** Waits (replaced in tests). */
 export const timing = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
 
@@ -93,7 +98,13 @@ export async function runAiTask<T>(task: AiTask<T>, budget: AiBudget, opts: { si
       if (value) return { ok: true, value, raw, model: a.model, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
       allOutOfAllowance = false; // answered, but with something unusable
     } catch (e) {
-      if (e instanceof AiCancelled) throw e;
+      if (e instanceof AiCancelled) {
+        // Security review PA-1: a request cancelled in flight may still have used the provider's
+        // daily tokens, so the app-wide budget counts the most it could have used. Otherwise
+        // cancelling just before the reply would hide those tokens from the shared budget.
+        if (e.sent) await budget.addTokens(a.provider, a.model, cancelledTokens(task)).catch(() => {});
+        throw e;
+      }
       if (!(e instanceof AiRateLimited)) allOutOfAllowance = false;
     }
   }
