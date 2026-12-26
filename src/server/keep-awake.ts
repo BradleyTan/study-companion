@@ -16,14 +16,19 @@ export function isAuthorizedCron(authHeader: string | null, secret: string | und
   return timingSafeEqual(a, b);
 }
 
-const TABLES = ["profiles", "subjects", "notes"] as const;
+// Table and a column it has (profiles is keyed by user_id, not id).
+const PINGS = [
+  ["profiles", "user_id"],
+  ["subjects", "id"],
+  ["notes", "id"],
+] as const;
 
 /** Runs the pings. Returns how many succeeded; throws if none did. */
 export async function pingDatabase(db: SupabaseClient): Promise<number> {
   let ok = 0;
   const errors: string[] = [];
-  for (const table of TABLES) {
-    const { error } = await db.from(table).select("id", { count: "exact", head: true });
+  for (const [table, column] of PINGS) {
+    const { error } = await db.from(table).select(column, { count: "exact", head: true });
     if (error) errors.push(`${table}: ${error.message}`);
     else ok += 1;
   }
