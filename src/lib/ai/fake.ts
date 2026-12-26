@@ -174,3 +174,30 @@ export function fakeNotes(passages: Passage[], title: string) {
   }
   return { title, sections, terms };
 }
+
+// ---- podcast ------------------------------------------------------------------
+
+/**
+ * Deterministic podcast script (podcast.md section 12): for each passage, up to 4 of its
+ * sentences of 25–300 characters, until there are 6 (Quick) or 12 (Standard) teaching lines.
+ * Jo asks "What should we know about …?" and Sam answers with the sentence word for word.
+ */
+export function fakePodcast(passages: Passage[], length: "quick" | "standard") {
+  const want = length === "quick" ? 6 : 12;
+  const first = passages.length ? sentences(passages[0].text)[0] ?? "" : "";
+  const lines: { speaker: "sam" | "jo"; text: string; passages: string[] }[] = [];
+  let teach = 0;
+  for (const p of passages) {
+    let taken = 0;
+    for (const s of sentences(p.text)) {
+      if (teach >= want || taken >= 4) break;
+      if (s.length < 25 || s.length > 300) continue;
+      lines.push({ speaker: "jo", text: `What should we know about ${label(s)}?`, passages: [] });
+      lines.push({ speaker: "sam", text: s, passages: [p.ref] });
+      taken++;
+      teach++;
+    }
+    if (teach >= want) break;
+  }
+  return { title: `Talking through ${label(first)}`, lines };
+}

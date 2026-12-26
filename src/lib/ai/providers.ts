@@ -8,7 +8,8 @@ import type { AiMessage } from "./types";
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Mindmaps moved to 120b with study notes (2026-10-28): both must copy details accurately.
 // Reading scans (scan-reading.md): Qwen 3.8 27B, a vision model (preview on Groq). One page per request.
-export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b", scan: "qwen/qwen3.8-27b" } as const;
+// Podcasts (podcast.md) share gpt-oss-120b, so they count against the same app-wide budget (keyed by model).
+export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b", scan: "qwen/qwen3.8-27b", podcast: "openai/gpt-oss-120b" } as const;
 export const CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 /**
  * Reading scans' fallback: the same Qwen 3.8 27B on Workers AI (vision, zero data retention;
@@ -26,7 +27,7 @@ export function cloudflareModelFor(kind: keyof typeof GROQ_MODELS): string {
  * Per-request settings. gpt-oss takes reasoning_effort "low" (keeps hidden reasoning small);
  * Qwen 3.8 on Groq takes "none" (instruct mode, no thinking tokens).
  */
-export type CallOptions = { reasoningEffort?: "low" | "none"; temperature?: number };
+export type CallOptions = { reasoningEffort?: "low" | "none"; temperature?: number; /** Aborts the request (the student pressed Cancel). Never sent to the provider. */ signal?: AbortSignal };
 
 export type Provider = "groq" | "cloudflare";
 export type CallResult = { text: string; inputTokens: number; outputTokens: number };
@@ -37,6 +38,10 @@ export class AiRateLimited extends Error {
 }
 /** Network trouble, timeouts and server errors. */
 export class AiUnavailable extends Error {}
+/** The caller aborted the request (podcast.md 5.2 "Cancel"): nothing is saved, the go is given back. */
+export class AiCancelled extends Error {
+  constructor() { super("cancelled"); }
+}
 
 export function aiConfig() {
   const groqKey = process.env.GROQ_API_KEY || null;
@@ -60,17 +65,19 @@ type OpenAiReply = {
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 };
 
-async function post(url: string, token: string, body: unknown, timeoutMs: number): Promise<OpenAiReply> {
+async function post(url: string, token: string, body: unknown, timeoutMs: number, cancel?: AbortSignal): Promise<OpenAiReply> {
+  if (cancel?.aborted) throw new AiCancelled();
   let res: Response;
   try {
     res = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: cancel ? AbortSignal.any([AbortSignal.timeout(timeoutMs), cancel]) : AbortSignal.timeout(timeoutMs),
       cache: "no-store",
     });
   } catch {
+    if (cancel?.aborted) throw new AiCancelled();
     throw new AiUnavailable("network");
   }
   if (res.status === 429 || res.status === 413) {
@@ -102,7 +109,7 @@ export async function callGroq(key: string, model: string, messages: AiMessage[]
     temperature: opts.temperature ?? 0.3,
     max_completion_tokens: maxTokens,
     reasoning_effort: opts.reasoningEffort ?? "low", // gpt-oss: keeps hidden reasoning (and token use) small
-  }, 60_000);
+  }, 60_000, opts.signal);
   return toResult(reply);
 }
 
@@ -113,7 +120,7 @@ export async function callCloudflare(cfg: { account: string; token: string }, me
   // Workers AI's Qwen 3.8 reasons at "xhigh" by default (and bills those tokens): ask for the least,
   // and switch thinking off in its chat template.
   if (opts.reasoningEffort) Object.assign(body, { reasoning_effort: "low", chat_template_kwargs: { enable_thinking: false } });
-  const reply = await post(url, cfg.token, body, 60_000);
+  const reply = await post(url, cfg.token, body, 60_000, opts.signal);
   return toResult(reply);
 }
 

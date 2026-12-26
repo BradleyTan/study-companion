@@ -265,3 +265,21 @@ export const readPageInput = scanPageRef.extend({
 export const scanRunInput = z.object({ sourceId: id, runId: id });
 // Longer than a page may hold, so a too-long save gets the counter's message, not a generic one.
 export const pageTextInput = scanPageRef.extend({ text: z.string().max(8000, "Keep it under 8,000 characters.") });
+
+// ---- Phase 2: podcast audio (podcast.md) ---------------------------------------------------
+/** Most pages of one file in an episode (podcast.md 5.1, same as flashcards). */
+export const MAX_PODCAST_PAGES = 50;
+export const makePodcastInput = z.object({
+  subjectId: id,
+  sources: z.array(z.discriminatedUnion("type", [z.object({ type: z.literal("note"), id }), fileSource(MAX_PODCAST_PAGES)]))
+    .min(1, "Tick at least one source.").max(5, "Pick up to 5.")
+    .refine((list) => new Set(list.map((s) => s.id)).size === list.length, "That source is ticked twice."),
+  length: z.enum(["quick", "standard"]),
+  /** "Make a fresh take": skip the cache and the "already made" check (uses a go). */
+  fresh: z.boolean().optional(),
+});
+export type MakePodcastInput = z.infer<typeof makePodcastInput>;
+export const renamePodcastInput = z.object({
+  id,
+  title: z.string().trim().min(1, "Give it a name.").max(80, "Keep the name under 80 characters."),
+});

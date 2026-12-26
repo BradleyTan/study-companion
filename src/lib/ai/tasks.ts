@@ -1,7 +1,9 @@
 // The generations (Step 2 flashcards and mindmaps, Step 3 quizzes, study notes), as tasks for runAiTask.
 import { normaliseChatReply, type ChatReply } from "../chat/answer";
-import { fakeChat, fakeFlashcards, fakeMindmap, fakeNotes, fakeQuiz } from "./fake";
+import { fakeChat, fakeFlashcards, fakeMindmap, fakeNotes, fakePodcast, fakeQuiz } from "./fake";
 import { normaliseNotes, notesMessages, type StudyNotes } from "./notes";
+import { normalisePodcastWithStats, podcastMessages, type NormalisedPodcast } from "./podcast";
+import type { PodcastLength } from "../podcast/script";
 import { chatMessages, flashcardMessages, mindmapMessages, quizMessages, type ChatTurn } from "./prompts";
 import { GROQ_MODELS } from "./providers";
 import type { AiTask } from "./run";
@@ -94,5 +96,22 @@ export function notesTask(passages: Passage[], fallbackTitle: string): AiTask<St
     maxTokens: 4000,
     parse: (json) => normaliseNotes(json, passages, fallbackTitle),
     fake: () => fakeNotes(passages, fallbackTitle),
+  };
+}
+
+/**
+ * A podcast script (podcast.md): Groq gpt-oss-120b, one request per episode. Never padded: lines
+ * that fail the checks are dropped; the server treats fewer than 6 teaching lines as "nothing to
+ * talk about". A script is long (up to ~3,500 tokens with gpt-oss reasoning), so a per-minute 429
+ * with a short Retry-After is waited out once before falling back.
+ */
+export function podcastTask(passages: Passage[], opts: { subjectName: string; length: PodcastLength; fallbackTitle: string }): AiTask<NormalisedPodcast> {
+  return {
+    groqModel: GROQ_MODELS.podcast,
+    messages: podcastMessages(passages, opts.subjectName, opts.length),
+    maxTokens: 3500,
+    parse: (json) => normalisePodcastWithStats(json, passages, { length: opts.length, fallbackTitle: opts.fallbackTitle }),
+    fake: () => fakePodcast(passages, opts.length),
+    rateLimitWaitSec: 20,
   };
 }

@@ -81,6 +81,15 @@ insert into storage.objects (bucket_id, name, metadata) values
 select pg_temp.check(public.storage_bytes_used('aaaaaaaa-0000-0000-0000-000000000001') = 3500, 'storage_bytes_used counts only that student''s folder in the sources bucket');
 select pg_temp.check(public.storage_bytes_used('cccccccc-0000-0000-0000-000000000003') = 0, 'storage_bytes_used is 0 for an empty folder');
 delete from storage.objects;
+-- Phase 2 podcasts: episodes are read-only to students (the server writes them with the secret
+-- key pinned to the student); only a read policy exists; the cap trigger function is server-only.
+select pg_temp.check(has_table_privilege('authenticated', 'public.podcast_episodes', 'select'), 'students can read podcast_episodes');
+select pg_temp.check(not has_table_privilege('authenticated', 'public.podcast_episodes', 'insert') and not has_table_privilege('authenticated', 'public.podcast_episodes', 'update')
+  and not has_table_privilege('authenticated', 'public.podcast_episodes', 'delete') and not has_table_privilege('authenticated', 'public.podcast_episodes', 'truncate'), 'students cannot write podcast_episodes');
+select pg_temp.check(not has_table_privilege('anon', 'public.podcast_episodes', 'select'), 'anon cannot read podcast_episodes');
+select pg_temp.check(exists (select from pg_policy where polrelid = 'public.podcast_episodes'::regclass and polcmd = 'r')
+  and not exists (select from pg_policy where polrelid = 'public.podcast_episodes'::regclass and polcmd <> 'r'), 'podcast_episodes has only a read policy');
+select pg_temp.check(not has_function_privilege('authenticated', 'public.enforce_podcast_cap()', 'execute'), 'students cannot call the podcast cap trigger function');
 -- Every table in public has RLS on, and anon can't read or call anything there (the stub grants
 -- like Supabase does by default, so this catches a table or function a migration forgot).
 select pg_temp.check(c.relrowsecurity, 'RLS is on for ' || c.relname)
