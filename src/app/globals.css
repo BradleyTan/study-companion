@@ -595,11 +595,12 @@ dialog.form-sheet[open] { animation: slide-in-up 250ms ease-out; }
   background: transparent; border: 0; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
 .cite-btn:hover { background: var(--grid); }
 .now-chip { background: var(--highlight); color: var(--on-colour); font-size: 12px; padding: 0 0.4rem; margin-left: 0.35rem; }
-.back-now { position: fixed; z-index: 30; right: 16px; bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
+.back-now { position: fixed; z-index: 30; right: 16px; bottom: calc(var(--podcast-bar-h, calc(128px + env(safe-area-inset-bottom, 0px))) + 8px); }
 /* Player: laptop side card; tablet and phone a sticky bottom bar. */
 .podcast-bar { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; margin-inline: auto; max-width: 560px; padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
   background: var(--card); border-top: 2.5px solid var(--ink); }
-.podcast-page { padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
+/* --podcast-bar-h: the bar's measured height (it grows with its notes), set by the player. */
+.podcast-page { padding-bottom: calc(var(--podcast-bar-h, calc(128px + env(safe-area-inset-bottom, 0px))) + 8px); }
 @media (min-width: 900px) {
   .podcast-bar { position: static; max-width: none; padding: 0; background: transparent; border-top: 0; }
   .podcast-page { padding-bottom: 0; }

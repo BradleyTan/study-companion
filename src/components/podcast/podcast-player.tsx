@@ -78,6 +78,9 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
   const wasMine = useRef(false);
   const autoDone = useRef(false);
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLElement>(null);
+  const barH = useRef(128);
 
   const mine = s.owner === owner;
   const playing = mine && s.status === "playing";
@@ -263,10 +266,28 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
     window.history.replaceState(window.history.state, "", url);
   }, [autoplay, loading, supported, voices.length, startAt]);
 
+  // The bottom bar grows with its notes (lock screen, one voice, voice failed): the page keeps
+  // that much room at the bottom so the last line and the finished card are never covered.
+  useEffect(() => {
+    const bar = barRef.current;
+    const page = pageRef.current;
+    if (!bar || !page || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const fixed = getComputedStyle(bar).position === "fixed";
+      barH.current = fixed ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+      if (fixed) page.style.setProperty("--podcast-bar-h", `${barH.current}px`);
+      else page.style.removeProperty("--podcast-bar-h");
+    });
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
+
   // Auto-scroll: follow the current line unless the student scrolled in the last 5 s.
   useEffect(() => {
     const mark = () => { lastUserScroll.current = Date.now(); };
-    const onKey = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key) && !inField(e.target)) mark(); };
+    // Space on a button or link presses it (Play, a transcript line): that's not scrolling.
+    const presses = (e: KeyboardEvent) => e.key === " " && e.target instanceof HTMLElement && !!e.target.closest("button, a[href], summary, [role=button], input, select, textarea");
+    const onKey = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key) && !inField(e.target) && !presses(e)) mark(); };
     window.addEventListener("wheel", mark, { passive: true });
     window.addEventListener("touchmove", mark, { passive: true });
     window.addEventListener("keydown", onKey);
@@ -291,7 +312,7 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
       const row = rowRefs.current.get(current);
       if (!row) return;
       const r = row.getBoundingClientRect();
-      if (r.top >= 0 && r.bottom <= window.innerHeight - 128) setFollow(true);
+      if (r.top >= 0 && r.bottom <= window.innerHeight - barH.current) setFollow(true);
       else setAwayDir(r.top < 0 ? "up" : "down");
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -309,6 +330,13 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
   const failed = mine && s.status === "stopped" && /voice stopped working/.test(s.message ?? "");
   const announce = !supported ? NO_SPEECH : !loading && voices.length === 0 ? NO_VOICES : loading && !started ? "Getting voices ready…" : status;
   const showOneVoice = pick.oneVoice && !prefs.seenOneVoice && !unavailable;
+  // The one-voice note is announced once (podcast.md 4.5), read from storage so a dismissed note stays quiet.
+  const oneVoiceSaid = useRef(false);
+  useEffect(() => {
+    if (!showOneVoice || oneVoiceSaid.current || readPrefs().seenOneVoice) return;
+    oneVoiceSaid.current = true;
+    setStatus((cur) => cur || ONE_VOICE);
+  }, [showOneVoice]);
   const showLockNote = !laptop && !prefs.seenLockNote && !unavailable;
 
   const dismiss = (key: "seenOneVoice" | "seenLockNote") => {
@@ -411,7 +439,7 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
   );
 
   return (
-    <div className="podcast-page flex flex-col gap-6" style={subjectStyle(subject.colour)}>
+    <div ref={pageRef} className="podcast-page flex flex-col gap-6" style={subjectStyle(subject.colour)}>
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <Link href={`/subjects/${subject.id}/podcasts`} aria-label={`Back to ${subject.name} podcasts`} className="inline-flex min-h-11 items-center font-bold underline-offset-4 hover:underline" onClick={click}>← Podcasts</Link>
@@ -428,7 +456,7 @@ export function PodcastPlayer({ subject, episode, autoplay = false }: { subject:
         <aside className="podcast-side flex flex-col gap-4 min-[900px]:sticker min-[900px]:relative min-[900px]:p-4">
           {laptop && <span className="tape" aria-hidden="true" />}
           <PodcastHosts speaker={started ? speaker : null} state={playing ? "talking" : paused ? "paused" : null} small={!laptop} />
-          <section role="region" aria-label="Podcast player" className="podcast-bar">
+          <section ref={barRef} role="region" aria-label="Podcast player" className="podcast-bar">
             {controls}
           </section>
           {laptop && finishedCard}
