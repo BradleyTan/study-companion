@@ -3,7 +3,7 @@
 ## Product goal
 One place for university students to keep notes and lecturer files per subject, turn them into flashcards, mindmaps, quizzes and an ask-your-notes chat, and plan and time their study. It should feel fun and motivating (playful visuals, micro-interactions, click sounds) without getting in the way of focus.
 
-Owner: Bradley. Phase 1 MVP only. Phase 2 (dashboard, exam countdown, OCR, podcast audio) starts only after Bradley has a student test Phase 1 and gives the go-ahead. Obsidian-style backlinks/graph view is dropped.
+Owner: Bradley. Phase 1 MVP is built and student-tested. Phase 2 (dashboard, exam countdown, OCR, podcast audio) has started (2026-12-24); each feature still stops for Bradley's review. Obsidian-style backlinks/graph view is dropped.
 
 ## Stack
 - Next.js 16 (App Router, `src/proxy.ts` instead of middleware) + TypeScript + Tailwind CSS v4 + own sticker-style UI primitives; Framer Motion from Step 2
@@ -47,6 +47,11 @@ docs/                   PLAN.md, CHANGELOG.md, design/, qa/, security/
 3. Quizzes (MCQ, fill-in, mixed) + wrong-answer tracking + weak topics + ask-your-notes chat with citations
 4. Pomodoro timer + timetable + calendar link (.ics feed and uni timetable import; no Google OAuth)
 Then: polish pass and `docs/user-testing.md` student test kit.
+
+Phase 2 (started 2026-12-24, each stops for Bradley's review):
+1. Progress dashboard (`/progress`) + exam countdown with rule-based study suggestions (built; pure logic in `src/lib/progress/`)
+2. OCR for scanned lecture files (next)
+3. Podcast audio (after OCR)
 
 ## Team flow
 Every feature passes through **Designer → Developer → QA → Security**, in that order:

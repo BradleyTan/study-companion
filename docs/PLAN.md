@@ -81,6 +81,9 @@ Polish pass, `docs/user-testing.md` (tester access, 20-minute task script, feedb
 ### Student test feedback (2026-10-28)
 Three changes from the first student test, on `claude/feedback-ai-quality-kgmile`: study notes made from a note, a file's pages or a public web page (`docs/design/screens/make-notes.md`); detailed mindmaps (a checked detail on every topic); exam-style flashcards. See section 3h.
 
+### Phase 2 (started 2026-12-24)
+Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Next: **OCR** for scanned files, then **podcast audio**. Each goes Designer → Developer → QA → Security and stops for Bradley's review. See section 3i.
+
 ## 3a. Implementation decisions (Step 1)
 
 - **Next.js 16** (current release). Cache Components is left off: nearly every page is per-student and dynamic, and the previous caching model is simpler to reason about for private data. Middleware is now called `proxy` (`src/proxy.ts`).
@@ -163,6 +166,15 @@ Three changes from the first student test, on `claude/feedback-ai-quality-kgmile
 - **Mindmaps:** nodes get an optional `detail` (≤ 240 characters, stored in `graph_json`, no migration), kept only when grounded in the node's passage. Up to 50 nodes. Model `openai/gpt-oss-20b` → `openai/gpt-oss-120b`, 12,000 characters per map (was 16,000), 4,000 reply tokens, to fit the free plan's 8,000 tokens a minute.
 - **Flashcards:** exam-writer prompt (`EXAM_RULES`), optional `kind` in the reply (not stored), new drops `yes_no` and `about_the_lecture`, "according to the notes" removed from fronts. `PROMPT_VERSION` 2 → 3, so older cached sets, maps and quizzes aren't reused.
 - **Database:** `20261028000001_study_notes_quota.sql` adds `notes` to `ai_usage.kind`. Needs applying to the live project before the branch is merged.
+
+## 3i. Implementation decisions (Phase 2: progress dashboard and exam countdown)
+
+- **No migration.** `subjects.exam_date date null` existed since Step 1. `Subject.examDate` (`YYYY-MM-DD`) is read and written by both repos; `updateSubject` keeps the stored date when `examDate` is left out and clears it with `null`/`""`. zod: a real date between 2000-01-01 and 2100-12-31; a past date is allowed.
+- **Repo additions:** `listReviewTimes(sinceIso)` and `listFocusTimes(sinceIso)` return timestamps only (paged 1000 at a time, at most 50 pages), for the 400-day streak. `listStudySessions` keeps its 1000-row limit and is only used for the two weeks the chart shows.
+- **Pure logic** in `src/lib/progress/` (`exam.ts`, `streak.ts`, `week.ts`, `quiz-trend.ts`, `suggest.ts`, `copy.ts`), all taking "today" as a local day key; day arithmetic on the date strings (`dayOf`). The server (`src/server/progress.ts`) maps stored instants to local days with `profiles.timezone` and builds every section in one render; a failed read empties only the sections that need it.
+- **Suggestions** are fixed rules (no AI, zero cost), not stored; the rule thresholds are the named constants in `suggest.ts`. In "Ideas for today" (no exam in 60 days) each row also names its subject, since one card mixes subjects.
+- **Charts** are hand-built SVG/CSS with design tokens; the day picker is an HTML radiogroup over the SVG (an SVG `role="img"` can't hold controls). Bar growth uses CSS animation, so reduced motion and focus mode turn it off with the global rules.
+- **Weak topics:** `?practise=<weakTopicId>` opens Make a quiz on that open topic when the quiz quota allows it, otherwise scrolls to it.
 
 ## 3b. Zero-cost stack
 

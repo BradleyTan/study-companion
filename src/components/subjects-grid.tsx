@@ -3,13 +3,14 @@ import Link from "next/link";
 import { useState } from "react";
 import { SUBJECT_COLOURS } from "@/lib/subjects";
 import type { Subject } from "@/server/repo/types";
+import { CountdownChip } from "./progress/countdown-chip";
 import { useSound } from "./sound-provider";
 import { SubjectFormDialog } from "./subject-form";
 import { Button } from "./ui/button";
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-export function SubjectsGrid({ subjects, due = {} }: { subjects: Subject[]; due?: Record<string, number> }) {
+export function SubjectsGrid({ subjects, due = {}, todayKey }: { subjects: Subject[]; due?: Record<string, number>; todayKey: string }) {
   const [open, setOpen] = useState(false);
   const { play } = useSound();
 
@@ -22,7 +23,7 @@ export function SubjectsGrid({ subjects, due = {} }: { subjects: Subject[]; due?
           <p className="text-ink-soft">Make a subject for each course, like Biology or Contract Law. Your notes and lecture files go inside.</p>
           <Button variant="primary" onClick={() => setOpen(true)}>Create your first subject</Button>
         </div>
-        <SubjectFormDialog open={open} onClose={() => setOpen(false)} />
+        <SubjectFormDialog open={open} onClose={() => setOpen(false)} todayKey={todayKey} />
       </>
     );
   }
@@ -44,6 +45,7 @@ export function SubjectsGrid({ subjects, due = {} }: { subjects: Subject[]; due?
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold opacity-80">{plural(s.noteCount, "note")} · {plural(s.sourceCount, "file")}</span>
                   {!!due[s.id] && <span className="chip chip-due">{due[s.id]} due</span>}
+                  <CountdownChip examDate={s.examDate} todayKey={todayKey} />
                 </span>
               </span>
             </Link>
@@ -59,7 +61,7 @@ export function SubjectsGrid({ subjects, due = {} }: { subjects: Subject[]; due?
           </button>
         </li>
       </ul>
-      <SubjectFormDialog open={open} onClose={() => setOpen(false)} />
+      <SubjectFormDialog open={open} onClose={() => setOpen(false)} todayKey={todayKey} />
     </>
   );
 }

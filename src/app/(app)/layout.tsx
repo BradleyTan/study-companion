@@ -46,12 +46,13 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           </Link>
           {user.demo && <span className="chip ml-1 hidden md:inline-flex">Demo mode</span>}
           <div className="ml-auto flex items-center gap-1">
-            <NavLink href="/subjects" className="btn btn-ghost btn-sm hidden sm:inline-flex">Subjects</NavLink>
-            <NavLink href="/timetable" className="btn btn-ghost btn-sm hidden sm:inline-flex">Timetable</NavLink>
+            <NavLink href="/subjects" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Subjects</NavLink>
+            <NavLink href="/progress" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Progress</NavLink>
+            <NavLink href="/timetable" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Timetable</NavLink>
             <TimerChip />
             <NavLink href="/timetable" className="btn btn-sm icon-btn min-h-11 sm:hidden" label="Timetable"><CalendarIcon /></NavLink>
-            <NavLink href="/settings" className="btn btn-ghost btn-sm hidden sm:inline-flex">Settings</NavLink>
-            <div className="hidden sm:block"><SignOutButton /></div>
+            <NavLink href="/settings" className="btn btn-ghost btn-sm hidden px-3 lg:inline-flex">Settings</NavLink>
+            <div className="hidden lg:block"><SignOutButton /></div>
             <HeaderMenu />
           </div>
         </nav>

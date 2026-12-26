@@ -73,7 +73,7 @@ export async function smallTargets(page: Page) {
   });
 }
 
-/** Header "Settings": a link from 640 px, inside the "Menu" (⋯) on phones (Step 4 header). */
+/** Header "Settings": a link from 1024 px, inside the "Menu" (⋯) below that (Step 4 header). */
 export async function openSettings(page: Page) {
   const direct = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" });
   const menu = page.getByRole("button", { name: "Menu" });

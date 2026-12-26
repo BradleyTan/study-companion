@@ -18,6 +18,7 @@ export async function createSubject(raw: unknown): Promise<ActionResult<{ id: st
   }
   const s = await repo.createSubject({ ...parsed.data, colour: parsed.data.colour as SubjectColour });
   revalidatePath("/subjects");
+  revalidatePath("/progress");
   return { ok: true, id: s.id };
 }
 
@@ -26,9 +27,11 @@ export async function updateSubject(id: string, raw: unknown): Promise<ActionRes
   if (!idSchema.safeParse(id).success) return { ok: false, error: "Subject not found." };
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
   const repo = await getRepo();
+  if (!(await repo.getSubject(id))) return { ok: false, error: "Subject not found." };
   await repo.updateSubject(id, { ...parsed.data, colour: parsed.data.colour as SubjectColour });
   revalidatePath(`/subjects/${id}`);
   revalidatePath("/subjects");
+  revalidatePath("/progress");
   return { ok: true };
 }
 

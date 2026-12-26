@@ -28,19 +28,21 @@ function dayText(iso: string | null, now = new Date()): string {
 }
 
 /** Weak topics (weak-topics.md): a friendly to-practise list, never a report card. */
-export function WeakTopicsList({ subject, open: initialOpen, gotIt: initialGot, hasQuizzes, hasAttempts, quota }: {
+export function WeakTopicsList({ subject, open: initialOpen, gotIt: initialGot, hasQuizzes, hasAttempts, quota, practise = null }: {
   subject: SubjectLite;
   open: TopicView[];
   gotIt: TopicView[];
   hasQuizzes: boolean;
   hasAttempts: boolean;
   quota: Quota;
+  /** ?practise=<id> from the progress page: open Make a quiz on it (`open`), or scroll to it. */
+  practise?: { id: string; topic: string; open: boolean } | null;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [gotIt, setGotIt] = useState(initialGot);
   /** null: open by default only when everything is cleared. */
   const [showGotPick, setShowGot] = useState<boolean | null>(null);
-  const [make, setMake] = useState<QuizPreset | null>(null);
+  const [make, setMake] = useState<QuizPreset | null>(practise?.open ? { type: "weak", topics: [practise.topic] } : null);
   const [allClearParty, setAllClearParty] = useState(false);
   const practiseAllRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -48,6 +50,10 @@ export function WeakTopicsList({ subject, open: initialOpen, gotIt: initialGot, 
   const { play, focusMode } = useSound();
   const calm = !!reduced || focusMode;
   const toast = useActionToast();
+
+  useEffect(() => {
+    if (practise && !practise.open) document.getElementById(`topic-${practise.id}`)?.scrollIntoView({ block: "center" });
+  }, [practise]);
 
   // "All clear!" celebrates once per subject, on the first visit after the last topic clears.
   useEffect(() => {

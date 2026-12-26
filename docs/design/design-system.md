@@ -114,4 +114,4 @@ No new colour tokens. The timer ring uses `--subject` (or `--highlight` with no 
 `TimerProvider` (global state, wall-clock), `TimerChip`, `TimerPanel` (used in the side panel / bottom sheet and full size on `/timer`), `TimerRing`, `DurationStepper`, `TodayTally`, `NotificationNudge`, `WeekGrid`, `DayStrip`, `SlotSticker` (class / study / other), `SlotForm`, `SlotDetails`, `ImportDialog` (choose → reading → preview), `CalendarLinkPanel` (also inline in Settings), `StudyStrip` (subject page). Built on existing primitives (`Dialog`, `BottomSheet`, `SidePanel`, `Chip`, `Toast`, `Select`).
 
 ### Header navigation (Step 4)
-Laptop/tablet: logo · Subjects · Timetable · timer chip · Settings · Sign out. Phone: logo · timer chip · Timetable icon button · Menu "⋯" (Subjects, Settings, Sign out). Details in timetable.md.
+Laptop/tablet: logo · Subjects · Timetable · timer chip · Settings · Sign out. Phone: logo · timer chip · Timetable icon button · Menu "⋯" (Subjects, Settings, Sign out). Details in timetable.md. Phase 2: Progress sits after Subjects; from 640 to 1023 px Settings and Sign out move into the Menu "⋯" so the header never scrolls sideways.
