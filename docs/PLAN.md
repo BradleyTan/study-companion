@@ -44,6 +44,7 @@ All tables: `id uuid pk`, `user_id uuid not null`, `created_at`, `updated_at`, R
 | `questions` | quiz_id, subject_id, type, prompt, options_json, answer, explanation, chunk_id, topic | editable |
 | `quiz_attempts` / `answers` | score, finished_at / question_id, given, correct | Phase 2 dashboard reads these |
 | `weak_topics` | subject_id, topic, miss_count, last_missed_at, cleared_at | re-mixed into later quizzes |
+| `podcast_episodes` | subject_id, title (≤ 80), length (quick/standard), lines_json (≤ 100 lines), line_count, word_count, sources_json (≤ 5), sampled, input_hash, deleted_at | Phase 2 podcasts; read-only to students; 50 per subject (trigger) |
 | `chat_messages` | subject_id, role, kind (question/answer/not_covered), content, citations_json (with quotes), reveal, feedback, client_key, reply_to | read-only to students; 1,000 per subject |
 | `study_sessions` | subject_id (null = no subject; set null when the subject is deleted), kind (focus/short_break/long_break), planned_sec, focused_sec, completed, started_at, ended_at, client_key | one row per timer phase that ended; read-only to students; Phase 2 study hours (Step 4) |
 | `timetable_slots` | subject_id (null = no subject; set null when the subject is deleted), kind (class/study/other), title (null = default title), location, tz, start_date, start_min, end_min (wall-clock minutes in `tz`, end ≤ 1440), recurrence (none/weekly), repeat_until, skip_dates (≤ 60), source (manual/import), import_uid, import_batch, import_prev, deleted_at | read-only to students; 300 live slots per student; no Google columns (decision 9) (Step 4 part 2) |
@@ -83,7 +84,7 @@ Polish pass, `docs/user-testing.md` (tester access, 20-minute task script, feedb
 Three changes from the first student test, on `claude/feedback-ai-quality-kgmile`: study notes made from a note, a file's pages or a public web page (`docs/design/screens/make-notes.md`); detailed mindmaps (a checked detail on every topic); exam-style flashcards. See section 3h.
 
 ### Phase 2 (started 2026-12-24)
-Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Built second (2026-12-25, waiting for review): **reading scans and handwritten notes** ("OCR": scanned PDFs and photo sets, `docs/design/screens/scan-reading.md`, section 3j). Next: **podcast audio**. Each goes Designer → Developer → QA → Security and stops for Bradley's review. See sections 3i and 3j.
+Bradley gave the go-ahead after the student test. Built first, on `claude/project-thread-pcd4fv`: the **progress dashboard** at `/progress` and the **exam countdown with study suggestions** (`docs/design/screens/progress.md`). Built second (2026-12-25, waiting for review): **reading scans and handwritten notes** ("OCR": scanned PDFs and photo sets, `docs/design/screens/scan-reading.md`, section 3j). Built third (2026-12-26, waiting for QA, security and review): **podcast audio** (Sam and Jo talk through the student's notes, `docs/design/screens/podcast.md`, section 3k). Each goes Designer → Developer → QA → Security and stops for Bradley's review. See sections 3i, 3j and 3k.
 
 ## 3a. Implementation decisions (Step 1)
 
@@ -190,19 +191,34 @@ Bradley gave the go-ahead after the student test. Built first, on `claude/projec
 - **Migration** `20261225000001_phase2_scan_reading.sql`: additive except the `sources.kind` and `ai_usage.kind` CHECKs, which are dropped and re-added wider (no data touched; run those two pairs by hand if the tooling refuses DROP). Also security follow-up P2-2: `subjects.exam_date` between 2000-01-01 and 2100-12-31 (NOT VALID, so old rows aren't re-checked).
 - **Not in v1:** a check-before-use gate, adding pages to a photo set or reordering after upload, partly scanned PDFs, scanned PowerPoint files.
 
+## 3k. Implementation decisions (Phase 2: podcast audio)
+
+- **What it is.** A short two-host conversation (Sam explains, Jo asks) written from up to 5 of the student's notes and files, played in the app with the **device's own Web Speech voices** through the shared read-aloud controller. Free and unlimited to play; nothing is recorded and no audio files are stored, only the script. No new dependency, no new storage, no paid service.
+- **Model (free only).** Groq `openai/gpt-oss-120b` (the quizzes/chat/mindmap/study-notes model), JSON mode, up to 3,500 reply tokens, through `runAiTask()` with the usual Cloudflare fallback; without `GROQ_API_KEY` the deterministic `fakePodcast()` (podcast.md 12) writes the script, so demo mode and e2e work. One request reads at most `PODCAST_MAX_CHARS` = 10,000 characters (sampled evenly across the ticked sources when there is more).
+- **Budgets.** Per student: **3 episodes and 9 tries a day** (`DAILY_LIMITS.podcast` / `DAILY_ATTEMPTS.podcast`, quota kind `podcast`). App-wide: podcasts share gpt-oss-120b's existing self-stop (`MODEL_BUDGET`, keyed by model), so they count against the same daily budget as quizzes, chat, mindmaps and study notes; this change doesn't touch the shared budgets. One episode is about 5,000–6,500 tokens (≈ 2,500 passages + ~700 rules + ≤ 3,500 reply), so tokens, not requests, bind first.
+- **Groq's limits, honestly (checked 2026-12-26).** Groq's rate-limit page lists the free plan as **10 requests a minute and 100 requests a day per model** (200,000 tokens a day). That is lower than the "about 1,000 requests a day, 30 a minute" this plan assumed for the text models (3b), and the app's request self-stop for gpt-oss-120b (900) and gpt-oss-20b (900) sit above it. In practice the 180,000-token self-stop is reached first for the heavy generations, and past Groq's limit the app falls back to Cloudflare and then shows "try tomorrow", never a bill. Lowering the request self-stops to match is left to its own change (it affects every AI feature).
+- **Script checks (`normalisePodcastWithStats`, `src/lib/ai/podcast.ts`).** Speaker must be `sam`/`jo`; text cleaned (markdown, speaker labels, control/zero-width/bidi characters) and ≤ 400 characters. Teaching lines must cite 1–2 refs that were sent and pass `isGrounded` + `contradictsPassage`; the quote is the cited sentence (read paragraph by paragraph so a note's title line never joins it). Jo's short questions (≤ 160 characters, ending "?") may have no ref; unanswered ones are dropped. Near-duplicates dropped, same-speaker lines merged only while still valid, cut at the last Sam line before 1.3 × the target words, at most 96 lines. Fewer than 6 teaching lines = "nothing to talk about" and the go is refunded. Refs are mapped to the student's own chunk ids on the server; the model never sees or returns ids.
+- **Frame lines** (intro/outro, `kind: "frame"`) are added by the server, never by the model. Host names and emoji are app constants.
+- **Cache.** `inputHash("podcast", passage hashes, {length})` (includes `PROMPT_VERSION`). Same text with an episode still on the shelf → "You already have an episode from this exact text" (free; "Make a fresh take" skips the cache and uses a go). Same text whose episode was deleted → saved again from the cached script for free.
+- **Cancel.** Making runs in a route handler (`POST /api/podcast`, same-origin and JSON only, 300 s limit) rather than a server action so the browser's abort reaches `runAiTask()` as `request.signal`: the Groq/Cloudflare fetch is aborted (`AiCancelled`), nothing is saved and the go is refunded.
+- **Data.** `podcast_episodes` (RLS read-only to students; the server writes with the secret key pinned to `user_id`; composite FK to `subjects` with cascade; 50 per subject by trigger; lines/sources size checks). Soft delete for Undo, purged 10 minutes later on the next make. Saved position and voice choices live only in the browser (`studynest:podcast:<id>`, `studynest.podcast`).
+- **Playback.** One utterance per sentence tagged with its line (`part`), a 350 ms gap on a speaker change; `Segment` gained optional `voiceURI`, `pitch` and `rate`, read at speak time (existing readers unchanged), and `speech.update()` applies voice/speed changes from the next sentence. Jo gets a different on-device voice (another region preferred); with only one voice, Jo uses it at pitch 1.2 and Sam at 0.9. Stall detection pauses with "Paused while the screen was off…" when a sentence overruns and nothing is speaking; Media Session handlers and Screen Wake Lock are best-effort.
+- **Migration** `20261226000001_phase2_podcasts.sql`: the new table plus the `ai_usage.kind` CHECK dropped and re-added with `podcast` (no data touched). Not applied to the live database by the developer.
+- **Not in v1:** MP3 download or any recorded audio, background play across pages, choosing hosts, other languages, editing the script.
+
 ## 3b. Zero-cost stack
 
 Bradley's rule: the app must cost nothing to run. Every service below is on a free plan that needs no credit card, so there is no way for a bill to arrive. When a free allowance runs out, the feature pauses until the next day; it never charges.
 
 | Need | Service (free plan) | Free allowance | What happens at the limit |
 |---|---|---|---|
-| AI: flashcards, quizzes, mindmaps, chat, study notes | **Groq API** (open models `openai/gpt-oss-120b` for quizzes, chat, mindmaps and study notes, `openai/gpt-oss-20b` for flashcards) | Per model, for the whole app: about 1,000 requests and 200,000 tokens a day, 30 requests a minute | Groq returns "rate limited"; the app tries the fallback |
+| AI: flashcards, quizzes, mindmaps, chat, study notes, podcast scripts | **Groq API** (open models `openai/gpt-oss-120b` for quizzes, chat, mindmaps, study notes and podcast scripts, `openai/gpt-oss-20b` for flashcards) | Per model, for the whole app: Groq's docs (checked 2026-12-26) list 100 requests and 200,000 tokens a day, 10 requests a minute (earlier notes here said about 1,000 a day and 30 a minute; see 3k) | Groq returns "rate limited"; the app tries the fallback |
 | AI: reading scans and handwritten notes | **Groq API** (`qwen/qwen3.8-27b`, vision, preview) | For the whole app: 100 requests and 200,000 tokens a day, 10 a minute (the app stops itself at 90) | Groq returns "rate limited"; the app tries the fallback |
 | AI fallback | **Cloudflare Workers AI** (`@cf/meta/llama-3.1-8b-instruct-fast` for text, `@cf/qwen/qwen3.8-27b` for page reading, capped at 12 pages a day) | 10,000 "neurons" a day (roughly 280,000 output tokens on a small Llama model, or about 30 page reads) | App shows "Today's free AI allowance is used up. Try again tomorrow." |
 | Embeddings for ask-your-notes | Supabase Edge Function with built-in `gte-small` | Inside Supabase's 500,000 function calls a month | Chat falls back to keyword search |
 | Database, sign-in, file storage | **Supabase Free** | 500 MB database, 1 GB files, 5 GB transfer a month, 50,000 monthly users. Paused after 7 days without activity (one click to wake); a daily Vercel cron (`/api/keep-awake`, needs `CRON_SECRET`) keeps it awake | Writes are blocked until space is freed; never billed |
 | Hosting | **Vercel Hobby** | Free for personal, non-commercial projects; cron jobs at most once a day | If StudyNest ever charges students, it needs a paid plan (or another free host) |
-| Read-aloud | Browser's built-in voices (Web Speech API) | Unlimited | — |
+| Read-aloud and podcast playback | Browser's built-in voices (Web Speech API) | Unlimited | — |
 | Calendar | Private .ics feed served by the app (no Google API) | Unlimited | — |
 | Sounds | Generated in the browser | Unlimited | — |
 
@@ -222,9 +238,10 @@ Bradley's rule: the app must cost nothing to run. Every service below is on a fr
 | Chat questions | 20 |
 | Study notes | 5 (2026-10-28) |
 | Page reads (scans and photos of notes) | 10 (Phase 2, 2026-12-25); 20 photos per set |
+| Podcast episodes | 3 (Phase 2, 2026-12-26); playing them again is free and unlimited |
 | Uploads | 20 files per 24 h, 25 MB each, 100 MB total (enforced from Step 1) |
 
-Enforced server-side in `ai_usage`; the UI shows "13 of 15 left today". Cached results don't count. Failed generations give the go back, but tries are capped too (flashcards 45, quizzes 9, mindmaps 9, study notes 15, page reads 30 a day, failures included; 3× the goes) because each try still spends the shared allowance. On top of this, an app-wide daily budget stops before Groq's limit so students get a friendly message rather than errors.
+Enforced server-side in `ai_usage`; the UI shows "13 of 15 left today". Cached results don't count. Failed generations give the go back, but tries are capped too (flashcards 45, quizzes 9, mindmaps 9, study notes 15, page reads 30, podcasts 9 a day, failures included; 3× the goes) because each try still spends the shared allowance. On top of this, an app-wide daily budget stops before Groq's limit so students get a friendly message rather than errors.
 
 ## 5. Decisions and open questions
 

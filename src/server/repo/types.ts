@@ -11,6 +11,7 @@ import type { SlotCore, SlotLike } from "@/lib/timetable/slots";
 import type { SettingsUpdate } from "@/lib/validation";
 import type { Rotation } from "@/lib/scan/image";
 import type { PageStatus } from "@/lib/scan/run";
+import type { PodcastLength, PodcastLine, PodcastSource } from "@/lib/podcast/script";
 
 export type Subject = {
   id: string;
@@ -316,6 +317,29 @@ export type CalendarLink = { token: string; createdAt: string; lastFetchedAt: st
 /** What the public feed route serves for a token. */
 export type CalendarFeedData = { slots: FeedSlot[]; subjects: FeedSubject[] };
 
+// ---- Phase 2: podcast audio ----------------------------------------------------------------
+
+/** One podcast episode (podcast.md 2.1): the script only, no audio. */
+export type PodcastEpisode = {
+  id: string;
+  subjectId: string;
+  /** From the AI (≤ 60 characters), renamed by the student up to 80. */
+  title: string;
+  length: PodcastLength;
+  lines: PodcastLine[];
+  wordCount: number;
+  sources: PodcastSource[];
+  /** The chosen text was more than one request reads (an even sample). */
+  sampled: boolean;
+  inputHash: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+};
+export type NewPodcastEpisode = Omit<PodcastEpisode, "id" | "createdAt" | "updatedAt" | "deletedAt">;
+/** What the shelf lists (no script). */
+export type PodcastSummary = Omit<PodcastEpisode, "lines"> & { lineCount: number };
+
 export type ExportBundle = {
   exportedAt: string;
   profile: Profile;
@@ -336,6 +360,8 @@ export type ExportBundle = {
   studySessions: StudySession[];
   /** Step 4 part 2. The calendar link token is never exported. */
   timetableSlots: TimetableSlot[];
+  /** Phase 2: podcast scripts (live episodes). */
+  podcasts: PodcastEpisode[];
 };
 
 /**
@@ -543,6 +569,22 @@ export interface Repo {
   releaseScanRun(sourceId: string, runId: string): Promise<void>;
   /** Brings one page's passages in line with its text, keeping the ids of unchanged passages. */
   replaceSourcePageChunks(sourceId: string, subjectId: string, page: number, chunks: Chunk[]): Promise<void>;
+
+  // ---- Phase 2: podcast audio ----
+  /** Episodes on the shelf (not deleted), newest first, without their scripts. */
+  listPodcasts(subjectId: string): Promise<PodcastSummary[]>;
+  /** Includes soft-deleted episodes (for Undo). */
+  getPodcast(id: string): Promise<PodcastEpisode | null>;
+  /** An episode still on the shelf that a generation with this cache key made. */
+  findPodcastByHash(subjectId: string, inputHash: string): Promise<PodcastSummary | null>;
+  /** Every episode in the subject, deleted ones included (for the cap). */
+  countPodcasts(subjectId: string): Promise<number>;
+  /** Saves an episode; throws "podcast limit reached" past 50 in the subject. */
+  createPodcast(input: NewPodcastEpisode): Promise<PodcastEpisode>;
+  renamePodcast(id: string, title: string): Promise<void>;
+  setPodcastDeleted(id: string, deleted: boolean): Promise<void>;
+  /** Removes episodes deleted before this instant (their Undo has long expired). */
+  purgeDeletedPodcasts(subjectId: string, beforeIso: string): Promise<void>;
 
   getProfile(): Promise<Profile>;
   updateProfile(patch: SettingsUpdate): Promise<void>;

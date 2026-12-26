@@ -106,21 +106,23 @@ export type RangeHint =
   | { kind: "sampled"; text: string; snap: PageRange | null };
 
 /** What a set is made of, for the hint wording ("Cards will be spread…", "Questions will be spread…"). */
-export type RangeNoun = "Cards" | "Questions" | "Notes";
+export type RangeNoun = "Cards" | "Questions" | "Notes" | "Sam and Jo";
 
 /** The coverage hint under the page fields. Never a warning: a wide range is a quick sample. */
 export function rangeHint(pageChars: number[] | null, looseChars: number, range: PageRange, unit: PageUnit = "page", budget: number = FLASHCARDS_MAX_CHARS, noun: RangeNoun = "Cards"): RangeHint {
   const lower = noun.toLowerCase();
-  if (!pageChars) return { kind: "unknown", text: `${noun} will be spread across the ${unit}s you pick.` };
+  // Podcasts (podcast.md 5.1): the hosts skim rather than "be spread".
+  const hosts = noun === "Sam and Jo";
+  if (!pageChars) return { kind: "unknown", text: hosts ? `Sam and Jo will skim the ${unit}s you pick.` : `${noun} will be spread across the ${unit}s you pick.` };
   const chars = rangeChars(pageChars, looseChars, range);
   if (chars < MIN_SOURCE_CHARS) return { kind: "thin", text: `These ${unit}s don't have much text. Add a ${unit} or two.` };
   if (chars <= budget) return { kind: "covered", text: `Covers every passage on ${pagesText(range, unit)}.` };
   const fit = fitPageRange(pageChars, looseChars, range.from, budget);
   const fitOk = isCovered(pageChars, looseChars, fit, budget);
-  if (!fitOk && range.to <= fit.to) return { kind: "long_page", text: `${cap(unit)} ${range.from} has lots of text, so ${lower} will be spread across it.` };
+  if (!fitOk && range.to <= fit.to) return { kind: "long_page", text: hosts ? `${cap(unit)} ${range.from} has lots of text, so Sam and Jo will skim it.` : `${cap(unit)} ${range.from} has lots of text, so ${lower} will be spread across it.` };
   return {
     kind: "sampled",
-    text: `${noun} will be spread across ${pagesText(range, unit)}, a quick tour of the lot.`,
+    text: hosts ? `Sam and Jo will skim ${pagesText(range, unit)}, a quick tour of the lot.` : `${noun} will be spread across ${pagesText(range, unit)}, a quick tour of the lot.`,
     snap: fitOk ? fit : null,
   };
 }

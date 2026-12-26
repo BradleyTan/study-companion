@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { APP_BUDGET, appBudgetFor, DAILY_ATTEMPTS, DAILY_LIMITS, quotaFrom, quotaLabel, SCAN_PAGE_READS } from "./ai";
+import { APP_BUDGET, appBudgetFor, DAILY_ATTEMPTS, DAILY_LIMITS, quotaFrom, quotaLabel, PODCAST_EPISODES, SCAN_PAGE_READS } from "./ai";
 
 describe("AI quotas", () => {
-  it("matches the plan: 15 flashcard sets, 3 mindmaps, 3 quizzes, 20 chat questions, 5 sets of study notes and 10 page reads a day, tries capped at 3x", () => {
-    expect(DAILY_LIMITS).toEqual({ flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: 10 });
-    expect(DAILY_ATTEMPTS).toEqual({ flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: 30 });
+  it("matches the plan: 15 flashcard sets, 3 mindmaps, 3 quizzes, 20 chat questions, 5 sets of study notes, 10 page reads and 3 podcast episodes a day, tries capped at 3x", () => {
+    expect(DAILY_LIMITS).toEqual({ flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: 10, podcast: 3 });
+    expect(DAILY_ATTEMPTS).toEqual({ flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: 30, podcast: 9 });
     expect(SCAN_PAGE_READS).toBe(10);
+    expect(PODCAST_EPISODES).toBe(3);
   });
 
   it("gives scan reading its own small budgets: 90 Groq requests, and a Cloudflare cap that leaves the text features' fallback alone", () => {
