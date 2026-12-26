@@ -12,6 +12,7 @@ import { useActionToast } from "../ui/action-toast";
 import { Button } from "../ui/button";
 import { PageRangeFields } from "../ui/page-range-fields";
 import { QuotaChip } from "../ui/quota-chip";
+import { fileRowLine } from "@/lib/scan/run";
 
 type FileOption = NotesOptions["files"][number];
 type Choice = { type: "note" | "file"; id: string } | { type: "web" };
@@ -208,8 +209,7 @@ export function MakeNotesDialog({ subjectId, subjectName, open, onClose }: { sub
               <div>
                 <h3 className="font-bold">Lecture files</h3>
                 <ul className="flex flex-col">
-                  {opts.files.map((f) => sourceRow("file", f.id, f.name, `${f.pageCount ?? 0} ${f.kind === "pptx" ? "slides" : "pages"}`,
-                    f.status === "ready" ? null : f.status === "pending" || f.status === "reading" ? "Still reading text…" : "No text found"))}
+                  {opts.files.map((f) => { const line = fileRowLine(f); return sourceRow("file", f.id, f.name, line.sub, line.disabled); })}
                 </ul>
               </div>
             )}

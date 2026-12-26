@@ -37,12 +37,26 @@ export function SubjectFormDialog({ open, onClose, initial, todayKey, focusExam 
   const { play } = useSound();
   const router = useRouter();
   const examRef = useRef<HTMLInputElement>(null);
+  const savedRef = useRef(false);
   const today = todayKey ?? browserToday();
   const past = examDate !== "" && isExamDate(examDate) && daysUntil(examDate, today) < 0;
 
   useEffect(() => {
     if (open && focusExam) requestAnimationFrame(() => examRef.current?.focus());
   }, [open, focusExam]);
+
+  /** Cancel or Esc: drop unsaved edits (e.g. "Remove date") so the next Edit starts from what is saved. */
+  function cancel() {
+    // The native dialog also fires close after a successful save; keep the saved values then.
+    if (savedRef.current) { savedRef.current = false; onClose(); return; }
+    setName(initial?.name ?? "");
+    setColour(initial?.colour ?? "sky");
+    setEmoji(initial?.emoji ?? SUBJECT_EMOJIS[0]);
+    setExamDate(initial?.examDate ?? "");
+    setError(null);
+    setExamError(null);
+    onClose();
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -65,6 +79,7 @@ export function SubjectFormDialog({ open, onClose, initial, todayKey, focusExam 
       play("pop");
       setError(null);
       setExamError(null);
+      savedRef.current = true;
       onClose();
       if (!editing) {
         setName("");
@@ -75,7 +90,7 @@ export function SubjectFormDialog({ open, onClose, initial, todayKey, focusExam 
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title={editing ? "Edit subject" : "New subject"}>
+    <Dialog open={open} onClose={cancel} title={editing ? "Edit subject" : "New subject"}>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <div aria-hidden="true" className="sticker flex flex-wrap items-center gap-x-3 gap-y-1 p-3 on-colour" style={{ background: SUBJECT_COLOURS[colour] }}>
           <span className="text-3xl">{emoji}</span>
@@ -140,7 +155,7 @@ export function SubjectFormDialog({ open, onClose, initial, todayKey, focusExam 
         </div>
         {error && <p id="subject-error" role="alert" className="error-text">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={cancel}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={pending} sound={null}>
             {pending ? "Saving…" : editing ? "Save changes" : "Create subject"}
           </Button>

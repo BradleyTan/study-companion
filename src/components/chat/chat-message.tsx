@@ -51,7 +51,7 @@ function SourceRow({ c }: { c: CitationView }) {
   const { play } = useSound();
   const [quote, setQuote] = useState(false);
   const where = c.kind === "note" ? <>From <strong>{c.title}</strong> (note)</>
-    : <>From <strong>{c.title}</strong>{c.page ? `, ${c.unit} ${c.page}` : ""}</>;
+    : <>From <strong>{c.title}</strong>{c.page ? `, ${c.unit} ${c.page}` : ""}{c.scan && <span className="text-ink-soft"> · read from scan</span>}</>;
   return (
     <li className="flex items-start gap-2">
       <span className="cite-num mt-2.5" aria-hidden="true">{c.n}</span>

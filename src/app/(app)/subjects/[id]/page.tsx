@@ -11,6 +11,7 @@ import { subjectStyle } from "@/components/ui/subject-style";
 import { StudyStrip } from "@/components/timer/study-strip";
 import { Uploads } from "@/components/uploads";
 import { supabaseConfig } from "@/lib/env";
+import { isScanSource } from "@/lib/scan/run";
 import { id as idSchema } from "@/lib/validation";
 import { quotaFor } from "@/server/ai";
 import { subjectDue } from "@/server/cards";
@@ -47,6 +48,14 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
       .then(([slots, p]) => nextForSubject(slots, subject, nowMs(), p.timezone, p.weekStart))
       .catch(() => undefined),
   ]);
+
+  // Scanned PDFs and photo sets: pages read so far, and today's page reads (scan-reading.md 2).
+  const scanIds = sources.filter(isScanSource).map((s) => s.id);
+  const [scanCounts, scanQuota] = await Promise.all([
+    scanIds.length ? repo.scanCounts(scanIds).catch(() => []) : [],
+    quotaFor(repo, "scan").catch(() => undefined),
+  ]);
+  const scans = Object.fromEntries(scanCounts.map((c) => [c.sourceId, { pageCount: c.pageCount, read: c.read, waiting: c.waiting }]));
 
   // First run: nothing to study from yet (polish.md P1-1).
   const empty = notes.length === 0 && sources.length === 0;
@@ -88,7 +97,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
         </section>
         <section aria-labelledby="files-h" className="flex min-w-0 flex-col gap-4">
           <h2 id="files-h" className="scroll-mt-4 text-2xl font-bold">Lecture files</h2>
-          <Uploads subjectId={id} subjectName={subject.name} sources={sources} supabase={supabaseConfig()} />
+          <Uploads subjectId={id} subjectName={subject.name} sources={sources} supabase={supabaseConfig()} scans={scans} scanQuota={scanQuota} />
         </section>
       </div>
     </div>

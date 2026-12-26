@@ -96,7 +96,7 @@ export function PassagePanel({ node, onClose }: { node: PanelNode | null; onClos
                 <p className="text-sm">
                   {load.passage.kind === "note"
                     ? <>From <strong>{load.passage.title}</strong> (note)</>
-                    : <><strong>{load.passage.title}</strong>{load.passage.page ? `, page ${load.passage.page}` : ""}</>}
+                    : <><strong>{load.passage.title}</strong>{load.passage.page ? `, page ${load.passage.page}` : ""}{load.passage.scan && <span className="text-ink-soft"> · read from scan</span>}</>}
                 </p>
                 <blockquote className="whitespace-pre-wrap break-words rounded-md border-l-4 bg-card p-3 text-base" style={{ borderColor: "var(--subject)" }}>
                   <SpokenText owner={OWNER} part="passage" text={load.passage.text} />

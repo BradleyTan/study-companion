@@ -46,3 +46,48 @@ export async function signedDownloadUrl(user: CurrentUser, path: string, fileNam
   const { data } = await db.storage.from(BUCKET).createSignedUrl(path, 60, { download: fileName });
   return data?.signedUrl ?? null;
 }
+
+// ---- Phase 2: page pictures of scanned PDFs and photo sets (scan-reading.md) ----------------
+// They live in the same private bucket, in the source's own folder: <user>/<source>/page-<n>-<random>.jpg.
+// A new random name for every upload, so a replaced picture never shows a stale cached copy.
+
+export function pageImagePath(userId: string, sourceId: string, page: number): string {
+  const rand = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${userId}/${sourceId}/page-${page}-${rand}.jpg`;
+}
+
+/** Whether `path` is a picture path this server would have made for that page. */
+export function isPageImagePath(userId: string, sourceId: string, page: number, path: string): boolean {
+  const prefix = `${userId}/${sourceId}/page-${page}-`;
+  return path.startsWith(prefix) && /^[0-9a-f]{12}\.jpg$/.test(path.slice(prefix.length));
+}
+
+/** Short-lived links to page pictures (1 hour), by path. Demo mode has none (the caller uses /api/demo-page). */
+export async function signedImageUrls(user: CurrentUser, paths: string[]): Promise<Map<string, string>> {
+  const mine = paths.filter((p) => p.startsWith(`${user.id}/`));
+  const out = new Map<string, string>();
+  if (!mine.length || user.demo) return out;
+  const db = await createSupabaseServerClient();
+  for (let i = 0; i < mine.length; i += 100) {
+    const { data } = await db.storage.from(BUCKET).createSignedUrls(mine.slice(i, i + 100), 3600);
+    for (const d of data ?? []) if (d.path && d.signedUrl) out.set(d.path, d.signedUrl);
+  }
+  return out;
+}
+
+/** Removes everything in a source's folder (its file, or a photo set's and scanned PDF's page pictures). */
+export async function removeSourceFolder(user: CurrentUser, sourceId: string) {
+  const prefix = `${user.id}/${sourceId}/`;
+  if (user.demo) {
+    for (const k of [...store.files.keys()]) if (k.startsWith(prefix)) store.files.delete(k);
+    return;
+  }
+  const db = await createSupabaseServerClient();
+  for (let round = 0; round < 10; round++) {
+    const { data } = await db.storage.from(BUCKET).list(prefix.slice(0, -1), { limit: 1000 });
+    const names = (data ?? []).filter((f) => f.name).map((f) => `${prefix}${f.name}`);
+    if (!names.length) return;
+    await db.storage.from(BUCKET).remove(names);
+    if (names.length < 1000) return;
+  }
+}

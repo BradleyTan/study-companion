@@ -525,6 +525,33 @@ dialog.form-sheet[open] { animation: slide-in-up 250ms ease-out; }
   background: color-mix(in srgb, var(--highlight) 85%, transparent); border-radius: 2px; }
 }
 
+/* ---- Phase 2: reading scans (scan-reading.md 4) ---- */
+@layer components {
+.scan-pic { position: relative; overflow: hidden; background: var(--card); border: 2.5px solid var(--ink); border-radius: 8px; }
+.scan-pic img { display: block; width: 100%; height: 100%; object-fit: contain; transition: rotate 200ms ease-out; }
+/* The page being read: a soft band sweeps down the picture (decorative). */
+.scan-sweep { position: absolute; inset-inline: 0; top: -24px; height: 24px; pointer-events: none;
+  background: color-mix(in srgb, var(--highlight) 35%, transparent); animation: scan-sweep 1.6s ease-in-out infinite; }
+@keyframes scan-sweep { to { top: 100%; } }
+.scan-dashed { border: 2.5px dashed var(--ink); border-radius: 8px; padding: 0.75rem; }
+.scan-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 65ch; font-size: 1rem; }
+.fade-in { animation: fade-in 200ms ease both; }
+@keyframes fade-in { from { opacity: 0; } }
+.page-chip { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border: 2.5px solid var(--ink); border-radius: 8px; font-weight: 700; font-size: 0.8rem; line-height: 1; background: var(--card); color: var(--ink); }
+.page-chip[data-state="read"], .page-chip[data-state="fixed"] { background: var(--success); color: var(--on-colour); }
+.page-chip[data-state="waiting"] { border-style: dashed; }
+.page-chip[data-state="reading"] { background: var(--highlight); color: var(--on-colour); }
+.page-chip[data-state="no_words"] { background: var(--danger); color: var(--on-colour); }
+/* Page pictures look like the paper in both themes: never filtered. */
+.scan-pic img, .tray-thumb img { filter: none; }
+.tray-thumb { width: 72px; height: 96px; flex: none; overflow: hidden; background: var(--card); border: 2.5px solid var(--ink); border-radius: 8px; }
+.tray-thumb img { width: 100%; height: 100%; object-fit: contain; transition: rotate 200ms ease-out; }
+@media (min-width: 640px) { .tray-thumb { width: 96px; height: 128px; } }
+}
+:root[data-focus-mode] .scan-sweep { display: none; }
+@media (prefers-reduced-motion: reduce) { .scan-sweep { display: none; } }
+
 /* Focus mode (timer.md, design-system.md "Focus mode"): while a focus round runs or is paused,
    decorative motion follows the reduced-motion rules. State changes (colour, text) still show,
    and the timer ring keeps moving. */

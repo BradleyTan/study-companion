@@ -3,12 +3,30 @@ import "server-only";
 // Groq (OpenAI-compatible chat API, free plan) first; Cloudflare Workers AI (free plan)
 // as the fallback. No paid service, no card attached: at a limit they answer 429.
 import { isDemoMode } from "@/lib/env";
-import type { ChatMessage } from "./types";
+import type { AiMessage } from "./types";
 
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Mindmaps moved to 120b with study notes (2026-10-28): both must copy details accurately.
-export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b" } as const;
+// Reading scans (scan-reading.md): Qwen 3.8 27B, a vision model (preview on Groq). One page per request.
+export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b", scan: "qwen/qwen3.8-27b" } as const;
 export const CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+/**
+ * Reading scans' fallback: the same Qwen 3.8 27B on Workers AI (vision, zero data retention;
+ * Cloudflare's suggested replacement for the vision models retired on 2026-11-20). Same model as
+ * the Groq one, so a page reads the same whichever provider answers. See docs/PLAN.md 3j.
+ */
+export const CLOUDFLARE_SCAN_MODEL = "@cf/qwen/qwen3.8-27b";
+
+/** The Cloudflare fallback model a kind of generation uses. */
+export function cloudflareModelFor(kind: keyof typeof GROQ_MODELS): string {
+  return kind === "scan" ? CLOUDFLARE_SCAN_MODEL : CLOUDFLARE_MODEL;
+}
+
+/**
+ * Per-request settings. gpt-oss takes reasoning_effort "low" (keeps hidden reasoning small);
+ * Qwen 3.8 on Groq takes "none" (instruct mode, no thinking tokens).
+ */
+export type CallOptions = { reasoningEffort?: "low" | "none"; temperature?: number };
 
 export type Provider = "groq" | "cloudflare";
 export type CallResult = { text: string; inputTokens: number; outputTokens: number };
@@ -76,21 +94,26 @@ function toResult(r: OpenAiReply): CallResult {
   return { text, inputTokens: r.usage?.prompt_tokens ?? 0, outputTokens: r.usage?.completion_tokens ?? 0 };
 }
 
-export async function callGroq(key: string, model: string, messages: ChatMessage[], maxTokens: number): Promise<CallResult> {
+export async function callGroq(key: string, model: string, messages: AiMessage[], maxTokens: number, opts: CallOptions = {}): Promise<CallResult> {
   const reply = await post(GROQ_URL, key, {
     model,
     messages,
     response_format: { type: "json_object" },
-    temperature: 0.3,
+    temperature: opts.temperature ?? 0.3,
     max_completion_tokens: maxTokens,
-    reasoning_effort: "low", // gpt-oss: keeps hidden reasoning (and token use) small
+    reasoning_effort: opts.reasoningEffort ?? "low", // gpt-oss: keeps hidden reasoning (and token use) small
   }, 60_000);
   return toResult(reply);
 }
 
-export async function callCloudflare(cfg: { account: string; token: string }, messages: ChatMessage[], maxTokens: number): Promise<CallResult> {
+export async function callCloudflare(cfg: { account: string; token: string }, messages: AiMessage[], maxTokens: number, opts: CallOptions & { model?: string } = {}): Promise<CallResult> {
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.account)}/ai/v1/chat/completions`;
-  const reply = await post(url, cfg.token, { model: CLOUDFLARE_MODEL, messages, max_tokens: maxTokens, temperature: 0.3 }, 60_000);
+  const model = opts.model ?? CLOUDFLARE_MODEL;
+  const body: Record<string, unknown> = { model, messages, max_tokens: maxTokens, temperature: opts.temperature ?? 0.3 };
+  // Workers AI's Qwen 3.8 reasons at "xhigh" by default (and bills those tokens): ask for the least,
+  // and switch thinking off in its chat template.
+  if (opts.reasoningEffort) Object.assign(body, { reasoning_effort: "low", chat_template_kwargs: { enable_thinking: false } });
+  const reply = await post(url, cfg.token, body, 60_000);
   return toResult(reply);
 }
 

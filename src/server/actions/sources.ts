@@ -2,7 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { extractFile } from "@/lib/extract";
 import { id as idSchema, MAX_TOTAL_BYTES, MAX_UPLOAD_BYTES, UPLOADS_PER_DAY, uploadRequest } from "@/lib/validation";
-import { createSignedUpload, readFile, removeFiles, signedDownloadUrl, storagePathFor } from "../files";
+import { createSignedUpload, readFile, removeFiles, removeSourceFolder, signedDownloadUrl, storagePathFor } from "../files";
+import { MAX_SCAN_PAGES } from "@/lib/scan/limits";
 import { embedSource } from "../embed";
 import { store } from "../repo/demo";
 import { getRepo, requireUser } from "../session";
@@ -60,7 +61,8 @@ export async function processUpload(sourceId: string): Promise<ActionResult<{ st
   const user = await requireUser();
   const repo = await getRepo();
   const source = await repo.getSource(sourceId);
-  if (!source) return { ok: false, error: "File not found." };
+  // A photo set has no single file to check (its pictures are checked by finishPhotoUpload).
+  if (!source || source.kind === "photos") return { ok: false, error: "File not found." };
   await repo.updateSource(sourceId, { extractStatus: "reading" });
 
   const bytes = await readFile(user, source.storagePath);
@@ -87,6 +89,10 @@ export async function processUpload(sourceId: string): Promise<ActionResult<{ st
     await repo.replaceSourceChunks(sourceId, source.subjectId, result.chunks);
     await repo.updateSource(sourceId, { extractStatus: result.status, pageCount: result.pageCount, extractError: null });
     if (result.status === "ready" && !user.demo) await embedSource(user.id, sourceId);
+    // A scanned PDF gets one waiting page per page, ready for "Read the pages" (scan-reading.md 2).
+    if (result.status === "no_text" && source.kind === "pdf" && result.pageCount > 0 && result.pageCount <= MAX_SCAN_PAGES) {
+      await repo.ensureScanPages(sourceId, result.pageCount);
+    }
   }
   revalidatePath(`/subjects/${source.subjectId}`);
   return { ok: true, status: result.status };
@@ -99,6 +105,8 @@ export async function deleteSource(sourceId: string): Promise<ActionResult> {
   const source = await repo.getSource(sourceId);
   if (!source) return { ok: false, error: "File not found." };
   await removeFiles(user, [source.storagePath]);
+  // Page pictures of a scanned PDF or photo set live in the same folder.
+  await removeSourceFolder(user, sourceId);
   await repo.deleteSource(sourceId);
   revalidatePath(`/subjects/${source.subjectId}`);
   return { ok: true };
@@ -108,7 +116,7 @@ export async function getDownloadUrl(sourceId: string): Promise<ActionResult<{ u
   if (!idSchema.safeParse(sourceId).success) return { ok: false, error: "File not found." };
   const user = await requireUser();
   const source = await (await getRepo()).getSource(sourceId);
-  if (!source) return { ok: false, error: "File not found." };
+  if (!source || source.kind === "photos") return { ok: false, error: "File not found." };
   // Only hand out files whose contents have been checked.
   if (source.extractStatus === "pending" || source.extractStatus === "reading") return { ok: false, error: "This file is still being checked." };
   const url = user.demo ? `/api/demo-file/${sourceId}` : await signedDownloadUrl(user, source.storagePath, source.fileName);

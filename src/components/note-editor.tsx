@@ -48,6 +48,7 @@ export function NoteEditor(props: {
   const [deleting, startDelete] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retries = useRef(0);
+  const saveSeq = useRef(0);
   const titleRef = useRef(note.title);
   const editorRef = useRef<Editor | null>(null);
 
@@ -62,6 +63,7 @@ export function NoteEditor(props: {
     const ed = editorRef.current;
     if (!ed) return false;
     setState("saving");
+    const seq = ++saveSeq.current;
     // A JSON round trip gives plain objects: Tiptap's node attrs (headings) aren't, and a server action
     // sends a non-plain object as a client reference, which the server can't read.
     const contentJson = JSON.parse(JSON.stringify(ed.getJSON())) as Record<string, unknown>;
@@ -69,9 +71,12 @@ export function NoteEditor(props: {
     if (res?.ok) {
       retries.current = 0;
       setErrorMsg(null);
-      setState((s) => (s === "saving" ? "saved" : s));
+      // Only the newest save may say "Saved": an older one finishing while a newer one is still on
+      // its way would show "Saved ✓" for content that hasn't reached the server yet.
+      if (seq === saveSeq.current) setState((s) => (s === "saving" ? "saved" : s));
       return true;
     }
+    if (seq !== saveSeq.current) return false; // a newer save is in charge now
     setState("error");
     setErrorMsg(res && !res.ok ? res.error : null);
     // Network or server hiccup: retry with backoff. A validation error (too long) needs the student to act.
@@ -276,6 +281,9 @@ function Toolbar({ editor, readOpen, onRead }: { editor: Editor | null; readOpen
           key={t.label} size="sm" className={`icon-btn ${t.label === "Bold" ? "font-black" : t.label === "Italic" ? "italic" : ""}`}
           aria-label={t.label} title={t.label} disabled={t.disabled}
           {...(t.active !== undefined ? { "aria-pressed": t.active } : {})}
+          // Keep focus (and the caret) in the note: a quick click right after clicking into the note
+          // otherwise ran before the editor had read the new caret, and the heading landed elsewhere.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={t.run}
         >
           <span aria-hidden="true">{t.text}</span>

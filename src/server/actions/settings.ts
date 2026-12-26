@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { settingsUpdate } from "@/lib/validation";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/supabase/server";
 import { demoDeleteUser } from "../repo/demo";
-import { removeFiles } from "../files";
+import { removeFiles, removeSourceFolder } from "../files";
 import { DEMO_COOKIE, getRepo, requireUser } from "../session";
 import { firstIssue, type ActionResult } from "./result";
 
@@ -33,8 +33,12 @@ export async function deleteAccount(confirmText: string): Promise<ActionResult> 
   await repo.deleteCalendarLink();
   // Files aren't covered by the database cascade, so remove them first.
   const paths: string[] = [];
-  for (const s of await repo.listSubjects()) paths.push(...(await repo.listSources(s.id)).map((x) => x.storagePath));
+  const sourceIds: string[] = [];
+  for (const s of await repo.listSubjects()) {
+    for (const x of await repo.listSources(s.id)) { paths.push(x.storagePath); sourceIds.push(x.id); }
+  }
   await removeFiles(user, paths);
+  for (const id of sourceIds) await removeSourceFolder(user, id);
   const admin = createSupabaseAdminClient();
   const { error } = await admin.auth.admin.deleteUser(user.id);
   if (error) return { ok: false, error: "We couldn't delete your account. Please try again." };

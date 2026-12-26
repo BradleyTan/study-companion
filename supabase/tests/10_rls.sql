@@ -729,6 +729,99 @@ select pg_temp.check((select token from public.calendar_links where user_id = 'a
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
 
+-- ===== Phase 2: reading scans (source_pages, photo sets, the scan quota, exam date range)
+reset role;
+-- The server records a photo set and a scanned PDF's pages for A.
+insert into public.sources (id, user_id, subject_id, file_name, kind, size_bytes, storage_path, extract_status, page_count)
+  values ('5a000000-0000-0000-0000-0000000000b2', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'Week 3 notes', 'photos', 0,
+          'aaaaaaaa-0000-0000-0000-000000000001/5a000000-0000-0000-0000-0000000000b2/photos', 'no_text', 2);
+insert into public.source_pages (user_id, source_id, page, status, text, image_path, image_bytes) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 1, 'read', 'Osmosis moves water',
+   'aaaaaaaa-0000-0000-0000-000000000001/5a000000-0000-0000-0000-0000000000b2/page-1-0123456789ab.jpg', 1000),
+  ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 2, 'waiting', '', null, 0);
+insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date, 'scan', 1);
+-- Even the server can't point a page at a picture outside the owner's folder for that source,
+-- give a waiting page text, store more than 8,000 characters, or a page outside 1..500.
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page, image_path) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 3,
+    'bbbbbbbb-0000-0000-0000-000000000002/5a000000-0000-0000-0000-0000000000b2/page-3-0123456789ab.jpg');
+  raise exception 'RLS TEST FAILED: page picture outside own folder accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page, image_path) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 3,
+    'aaaaaaaa-0000-0000-0000-000000000001/5a000000-0000-0000-0000-0000000000b1/page-3-0123456789ab.jpg');
+  raise exception 'RLS TEST FAILED: page picture in another source folder accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page, status, text) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 3, 'waiting', 'sneaky');
+  raise exception 'RLS TEST FAILED: waiting page with text accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page, status, text) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 3, 'read', repeat('x', 8001));
+  raise exception 'RLS TEST FAILED: page text over 8,000 characters accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b2', 501);
+  raise exception 'RLS TEST FAILED: page 501 accepted';
+exception when check_violation then null; end $$;
+-- A page can't hang off another student's source (composite FK).
+do $$ begin
+  insert into public.source_pages (user_id, source_id, page) values ('bbbbbbbb-0000-0000-0000-000000000002', '5a000000-0000-0000-0000-0000000000b2', 3);
+  raise exception 'RLS TEST FAILED: B page attached to A source';
+exception when foreign_key_violation then null; end $$;
+do $$ begin
+  insert into public.sources (user_id, subject_id, file_name, kind, size_bytes, storage_path)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'x.png', 'png', 1, 'aaaaaaaa-0000-0000-0000-000000000001/x.png');
+  raise exception 'RLS TEST FAILED: unknown source kind accepted';
+exception when check_violation then null; end $$;
+-- Exam dates stay in a sane range (security follow-up P2-2).
+do $$ begin
+  update public.subjects set exam_date = '1900-01-01' where id = '5a000000-0000-0000-0000-000000000001';
+  raise exception 'RLS TEST FAILED: exam date 1900 accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.subjects set exam_date = '2200-01-01' where id = '5a000000-0000-0000-0000-000000000001';
+  raise exception 'RLS TEST FAILED: exam date 2200 accepted';
+exception when check_violation then null; end $$;
+update public.subjects set exam_date = '2027-01-20' where id = '5a000000-0000-0000-0000-000000000001';
+update public.subjects set exam_date = null where id = '5a000000-0000-0000-0000-000000000001';
+
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.check((select count(*) from public.source_pages) = 2, 'A sees own pages');
+-- A can't write page rows or the lock directly (the server does it, after its checks).
+do $$ begin
+  insert into public.source_pages (source_id, page) values ('5a000000-0000-0000-0000-0000000000b2', 3);
+  raise exception 'RLS TEST FAILED: student inserted a page';
+exception when insufficient_privilege then null; end $$;
+update public.source_pages set text = 'forged', status = 'read' where page = 2;
+update public.sources set scan_run_id = gen_random_uuid(), scan_run_at = now() where id = '5a000000-0000-0000-0000-0000000000b2';
+do $$ begin
+  insert into public.ai_usage (kind, count) values ('scan', 0);
+  raise exception 'RLS TEST FAILED: student wrote the scan quota';
+exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select text from public.source_pages where page = 2 and source_id = '5a000000-0000-0000-0000-0000000000b2') = '', 'student cannot forge page text');
+select pg_temp.check((select scan_run_id is null from public.sources where id = '5a000000-0000-0000-0000-0000000000b2'), 'student cannot set the reading lock');
+
+-- B sees and changes none of it
+set role authenticated;
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.source_pages) = 0, 'B cannot see A pages');
+update public.source_pages set text = 'pwned';
+delete from public.source_pages;
+reset role;
+select pg_temp.check((select count(*) from public.source_pages where text = 'pwned') = 0 and (select count(*) from public.source_pages) = 2, 'A pages unchanged by B');
+-- Deleting the source deletes its pages.
+insert into public.sources (id, user_id, subject_id, file_name, kind, size_bytes, storage_path)
+  values ('5a000000-0000-0000-0000-0000000000b3', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'tmp', 'photos', 0,
+          'aaaaaaaa-0000-0000-0000-000000000001/5a000000-0000-0000-0000-0000000000b3/photos');
+insert into public.source_pages (user_id, source_id, page) values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-0000000000b3', 1);
+delete from public.sources where id = '5a000000-0000-0000-0000-0000000000b3';
+select pg_temp.check((select count(*) from public.source_pages where source_id = '5a000000-0000-0000-0000-0000000000b3') = 0, 'source delete removes its pages');
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+
 -- ===== anon sees nothing
 reset request.jwt.claim.sub;
 set role anon;
@@ -755,7 +848,8 @@ delete from public.subjects where id = '5a000000-0000-0000-0000-000000000001';
 select pg_temp.check((select count(*) from public.notes) + (select count(*) from public.sources) + (select count(*) from public.chunks)
   + (select count(*) from public.flashcards) + (select count(*) from public.card_reviews) + (select count(*) from public.mindmaps)
   + (select count(*) from public.quizzes) + (select count(*) from public.questions) + (select count(*) from public.quiz_attempts)
-  + (select count(*) from public.answers) + (select count(*) from public.weak_topics) + (select count(*) from public.chat_messages) = 0, 'subject delete cascades');
+  + (select count(*) from public.answers) + (select count(*) from public.weak_topics) + (select count(*) from public.chat_messages)
+  + (select count(*) from public.source_pages) = 0, 'subject delete cascades');
 -- slots stay after their subject is deleted, as "No subject"
 select pg_temp.check((select count(*) from public.timetable_slots where subject_id is null) = 3, 'slots survive subject delete as No subject');
 -- study time stays after its subject is deleted, as "No subject"

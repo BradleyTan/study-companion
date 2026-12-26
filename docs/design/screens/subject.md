@@ -23,13 +23,13 @@
 
 **Two sections** (stacked on phone, side by side ≥ 900 px):
 1. **Notes**: "✨ Make notes" (plain, opens `make-notes.md`) beside "New note" primary. List of note rows: title, first line preview, "edited 2 h ago". Empty: "No notes yet. Type your first one, or let us make notes from your lecture files or a web page." with "+ Write a note" and "✨ Make notes" (2026-10-28).
-2. **Lecture files**: upload drop zone (dashed outline, "Drop a PDF or PowerPoint here, or choose a file", "PDF or PPTX, up to 25 MB"). File rows: type chip (PDF/PPTX), name, size, pages/slides, status chip.
+2. **Lecture files**: upload drop zone (dashed outline, "Drop a PDF, PowerPoint or photos of your notes here", "Choose a file" and "Add photos", "PDF or PPTX up to 25 MB. Photos: JPG, PNG or WebP, up to 20."; see scan-reading.md 2.1). File rows: type chip (PDF/PPTX), name, size, pages/slides, status chip.
 
 **Upload states** (per file row)
 - Uploading: progress bar in highlight yellow.
 - Reading: chip "Reading text…" with gentle pulse.
 - Ready: mint chip "Ready · 42 pages", `pop`.
-- No text: coral chip "No text found (scanned?)" with help text "Handwritten and scanned files will be supported later."
+- No text (a scanned PDF): `.chip` "Scanned · 12 pages", help text "No typed text in this file. We can read the pages for you." and "Read the pages". Scanned PDFs and photo sets follow scan-reading.md 2.2.
 - Rejected: inline error, `boop`: "Only PDF and PPTX files can be uploaded." / "That file is over 25 MB." / "That file looks damaged or isn't really a PDF."
 
 **File row layout** (polish pass): two lines so the name always has room. Line 1: type chip, file name (bold, truncates), size (hint). Line 2: status chip, then the actions pushed right.

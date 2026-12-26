@@ -9,6 +9,8 @@ import type { Phase } from "@/lib/timer/machine";
 import type { FeedSlot, FeedSubject } from "@/lib/timetable/feed";
 import type { SlotCore, SlotLike } from "@/lib/timetable/slots";
 import type { SettingsUpdate } from "@/lib/validation";
+import type { Rotation } from "@/lib/scan/image";
+import type { PageStatus } from "@/lib/scan/run";
 
 export type Subject = {
   id: string;
@@ -28,18 +30,52 @@ export type NoteSummary = { id: string; subjectId: string; title: string; previe
 export type Note = NoteSummary & { contentJson: Record<string, unknown>; contentText: string };
 
 export type ExtractStatus = "pending" | "reading" | "ready" | "no_text" | "failed";
+/** "photos": a set of photos of handwritten notes (Phase 2, scan-reading.md). */
+export type SourceKind = "pdf" | "pptx" | "photos";
 export type Source = {
   id: string;
   subjectId: string;
+  /** A file's name, or a photo set's name. */
   fileName: string;
-  kind: "pdf" | "pptx";
+  kind: SourceKind;
+  /** Photo sets: the pictures' total size. */
   sizeBytes: number;
+  /** Photo sets: the source's folder (its pictures are in source_pages). */
   storagePath: string;
   pageCount: number | null;
+  /** "no_text" for a scan with no page read yet; "ready" once a page has text. */
   extractStatus: ExtractStatus;
   extractError: string | null;
+  /** "ocr" once reading its pages has started (Phase 2). */
+  origin: "upload" | "ocr";
+  /** The reading run that holds this source (one run at a time), and when its last page started. */
+  scanRunId: string | null;
+  scanRunAt: string | null;
   createdAt: string;
 };
+
+/** One page of a scanned PDF or photo set (scan-reading.md 10). */
+export type ScanPage = {
+  sourceId: string;
+  page: number;
+  status: PageStatus;
+  /** Plain text, at most 8,000 characters; "" unless read. */
+  text: string;
+  /** Fixed (or typed) by the student. */
+  edited: boolean;
+  /** The page picture in Storage; null until a scanned PDF page has been rendered. */
+  imagePath: string | null;
+  imageBytes: number;
+  /** sha256 of the picture's bytes (the reading cache key). */
+  imageHash: string | null;
+  /** Scanned PDFs: the turn applied when rendering. Photos: the turns applied so far. */
+  rotation: Rotation;
+  readAt: string | null;
+  updatedAt: string;
+};
+export type ScanPagePatch = Partial<Pick<ScanPage, "status" | "text" | "edited" | "imagePath" | "imageBytes" | "imageHash" | "rotation" | "readAt">>;
+/** Page counts of a scanned source, without text. */
+export type ScanCounts = { sourceId: string; pageCount: number; read: number; waiting: number };
 
 export type Profile = {
   soundOn: boolean;
@@ -286,6 +322,8 @@ export type ExportBundle = {
   subjects: Subject[];
   notes: Note[];
   sources: (Source & { extractedText: string })[];
+  /** Phase 2: the text read from scanned pages (pictures stay in Storage, like the files). */
+  scanPages: Pick<ScanPage, "sourceId" | "page" | "status" | "text" | "edited">[];
   flashcards: Flashcard[];
   cardReviews: CardReview[];
   mindmaps: Mindmap[];
@@ -326,12 +364,12 @@ export interface Repo {
 
   listSources(subjectId: string): Promise<Source[]>;
   getSource(id: string): Promise<Source | null>;
-  createSource(input: { id: string; subjectId: string; fileName: string; kind: "pdf" | "pptx"; sizeBytes: number; storagePath: string }): Promise<Source>;
-  updateSource(id: string, patch: Partial<Pick<Source, "extractStatus" | "extractError" | "pageCount" | "sizeBytes">>): Promise<void>;
+  createSource(input: { id: string; subjectId: string; fileName: string; kind: SourceKind; sizeBytes: number; storagePath: string }): Promise<Source>;
+  updateSource(id: string, patch: Partial<Pick<Source, "extractStatus" | "extractError" | "pageCount" | "sizeBytes" | "origin">>): Promise<void>;
   deleteSource(id: string): Promise<{ storagePath: string } | null>;
   replaceSourceChunks(sourceId: string, subjectId: string, chunks: Chunk[]): Promise<void>;
-  /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now. */
-  uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number }>;
+  /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now (files and page pictures; at least the bytes really in the student's Storage folder). */
+  uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number; rowBytes: number; storedBytes: number }>;
   recordUpload(bytes: number): Promise<void>;
 
   /** Passages, in reading order. */
@@ -487,6 +525,24 @@ export interface Repo {
   /** Creates or replaces the link (a reset): the old token stops working at once. */
   setCalendarLink(token: string): Promise<CalendarLink>;
   deleteCalendarLink(): Promise<void>;
+
+  // ---- Phase 2: reading scans and handwritten notes ----
+  /** A scanned source's pages, in page order. */
+  listScanPages(sourceId: string): Promise<ScanPage[]>;
+  /** Adds the page rows 1..count that don't exist yet (waiting), with their pictures for a photo set. */
+  ensureScanPages(sourceId: string, count: number, images?: { page: number; path: string }[]): Promise<void>;
+  updateScanPage(sourceId: string, page: number, patch: ScanPagePatch): Promise<ScanPage | null>;
+  /** Read and waiting page counts of these sources (no text). Sources without page rows are left out. */
+  scanCounts(sourceIds: string[]): Promise<ScanCounts[]>;
+  /**
+   * Takes the source's reading lock for this run when it is free, already this run's, or last
+   * used before `staleBeforeIso`; refreshes its time. False when another run holds it.
+   */
+  claimScanRun(sourceId: string, runId: string, staleBeforeIso: string): Promise<boolean>;
+  /** Frees the lock if this run holds it. */
+  releaseScanRun(sourceId: string, runId: string): Promise<void>;
+  /** Brings one page's passages in line with its text, keeping the ids of unchanged passages. */
+  replaceSourcePageChunks(sourceId: string, subjectId: string, page: number, chunks: Chunk[]): Promise<void>;
 
   getProfile(): Promise<Profile>;
   updateProfile(patch: SettingsUpdate): Promise<void>;

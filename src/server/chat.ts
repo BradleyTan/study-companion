@@ -10,6 +10,7 @@ import { starterSuggestions } from "@/lib/chat/suggest";
 import type { Quota } from "@/lib/limits/ai";
 import { sortOpen } from "@/lib/quiz/weak";
 import { quotaFor } from "./ai";
+import { isScanSource } from "@/lib/scan/run";
 import { passageHref } from "./cards";
 import { backfillSubjectEmbeddings, embedConfigured, embedQuery } from "./embed";
 import type { ChatCitation, ChatFeedback, ChatRow, ChunkRow, NoteSummary, Repo, Source, Subject } from "./repo/types";
@@ -116,6 +117,8 @@ export type CitationView = {
   /** Built with passageHref; null when the note or file was deleted. */
   href: string | null;
   quote: string;
+  /** Text read from a scan or photos (scan-reading.md 6). */
+  scan?: boolean;
 };
 
 export type ChatMessageView = {
@@ -143,11 +146,12 @@ export async function chatViews(repo: Repo, subjectId: string, rows: ChatRow[], 
     citations: r.citations.map((c): CitationView => {
       const note = c.noteId ? lookup?.notes.get(c.noteId) : undefined;
       const file = c.sourceId ? lookup?.files.get(c.sourceId) : undefined;
-      const link = { noteId: note ? c.noteId : null, sourceId: file ? c.sourceId : null, chunkId: live.has(c.chunkId) ? c.chunkId : null };
+      const scan = !!file && isScanSource(file);
+      const link = { noteId: note ? c.noteId : null, sourceId: file ? c.sourceId : null, chunkId: live.has(c.chunkId) ? c.chunkId : null, page: c.page, scan };
       const href = note || file ? passageHref(subjectId, link) : null;
       const unit = file?.kind === "pptx" ? "slide" : "page";
       if (note) return { n: c.n, chunkId: c.chunkId, kind: "note", title: note.title || "Untitled note", page: null, unit, label: `${note.title || "Untitled note"} (note)`, href, quote: c.quote };
-      if (file) return { n: c.n, chunkId: c.chunkId, kind: "file", title: file.fileName, page: c.page, unit, label: `${file.fileName}${c.page ? `, ${unit} ${c.page}` : ""}`, href, quote: c.quote };
+      if (file) return { n: c.n, chunkId: c.chunkId, kind: "file", title: file.fileName, page: c.page, unit, label: `${file.fileName}${c.page ? `, ${unit} ${c.page}` : ""}${scan ? " · read from scan" : ""}`, href, quote: c.quote, ...(scan ? { scan } : {}) };
       return { n: c.n, chunkId: c.chunkId, kind: "deleted", title: c.label, page: c.page, unit, label: c.label, href: null, quote: c.quote };
     }),
   }));

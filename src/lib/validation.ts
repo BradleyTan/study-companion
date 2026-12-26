@@ -242,3 +242,26 @@ export const addImportInput = z.object({
   replace: z.boolean(),
 }).refine((v) => new Set(v.classes.map((c) => c.key)).size === v.classes.length, "That import has the same class twice.");
 export const undoImportInput = z.object({ batch: id });
+
+// ---- Phase 2: reading scans and handwritten notes (scan-reading.md) ------------------------
+const scanPage = z.int().min(1).max(500);
+export const photoUploadInput = z.object({
+  subjectId: id,
+  name: z.string().trim().min(1, "Give your notes a name.").max(120, "Keep the name under 120 characters."),
+  // Sizes as the browser saw them after scaling (the server checks the stored bytes again).
+  photos: z.array(z.int().positive().max(10 * 1024 * 1024, "This photo is too big to upload. Try taking it again."))
+    .min(1, "Add a photo first.").max(20, "Up to 20 pages per set of notes. Start a new set for the rest."),
+});
+export const scanPageRef = z.object({ sourceId: id, page: scanPage });
+export const pageImageInput = scanPageRef.extend({ path: z.string().min(1).max(300), rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) });
+export const pageRotationInput = scanPageRef.extend({ rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) });
+export const readPageInput = scanPageRef.extend({
+  runId: id,
+  /** "Read again" on a page already read (uses a read, skips the cache). */
+  again: z.boolean().optional(),
+  /** The browser's pixel check found the page blank: skip it, no read used. */
+  blank: z.boolean().optional(),
+});
+export const scanRunInput = z.object({ sourceId: id, runId: id });
+// Longer than a page may hold, so a too-long save gets the counter's message, not a generic one.
+export const pageTextInput = scanPageRef.extend({ text: z.string().max(8000, "Keep it under 8,000 characters.") });

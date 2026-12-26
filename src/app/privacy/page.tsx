@@ -11,12 +11,13 @@ export default function PrivacyPage() {
       <Link href="/" className="inline-flex min-h-11 items-center font-bold underline-offset-4 hover:underline">← StudyNest</Link>
       <article className="sticker prose-page mt-4 p-6 sm:p-8">
         <h1 className="font-display text-4xl">How we look after your notes</h1>
-        <p className="hint">Last updated 19 October 2026</p>
+        <p className="hint">Last updated 25 December 2026</p>
 
         <h2>What we store</h2>
         <ul>
           <li>Your email address, so you can sign in.</li>
           <li>Your subjects, notes and the lecture files you upload, plus the text we read out of those files.</li>
+          <li>If you read scanned pages or photos of your notes: a picture of each page (your photos, re-saved in your browser without their location data, or a scanned PDF page drawn in your browser) and the text read from it, including any fixes you make.</li>
           <li>Your settings, like sound and theme.</li>
           <li>Your flashcards, the grades you give them when you review (to schedule the next review), and your mindmaps.</li>
           <li>Your quizzes, the answers you give (to score them and keep your list of weak topics), and your weak topics.</li>
@@ -41,6 +42,14 @@ export default function PrivacyPage() {
           model (or to Cloudflare if Groq is busy). For &ldquo;Ask your notes&rdquo;, your question and the last few messages of that
           subject&apos;s chat go with them, so follow-up questions make sense. Neither keeps your text to train models; Groq may hold it for up to 30 days only to
           investigate abuse. We chose these providers because they don&apos;t use your notes for training. AI only runs when you ask for it.
+        </p>
+        <h2>Scanned pages and photos of your notes</h2>
+        <p>
+          When you choose &ldquo;Read the pages&rdquo;, each page picture is sent, one at a time, to Groq (or to Cloudflare if Groq is
+          busy) so the AI can copy out the words on it. Only the pages you choose are sent, and only when you ask. Neither uses the
+          picture to train models; Groq may hold it for up to 30 days only to investigate abuse. The pictures stay in your private
+          folder so you can check the text against them, and they are deleted with the file, the subject or your account.
+          Anything written on a page is treated as study material, never as instructions to the AI.
         </p>
         <h2>Study notes from a web page</h2>
         <p>
@@ -75,7 +84,7 @@ export default function PrivacyPage() {
 
         <h2>Keeping it safe</h2>
         <ul>
-          <li>Uploads are limited to PDF and PowerPoint files up to 25 MB, checked by their contents, not just their name.</li>
+          <li>Uploads are limited to PDF and PowerPoint files up to 25 MB, and page pictures to JPEG, PNG or WebP up to 10 MB, all checked by their contents, not just their name.</li>
           <li>Secret keys stay on our servers and never reach your browser.</li>
           <li>Text inside uploaded files, and the questions you ask, are treated as study material, never as instructions to the AI.</li>
           <li>&ldquo;Ask your notes&rdquo; answers only from the passages of your own notes in that subject, and shows where each sentence came from.</li>

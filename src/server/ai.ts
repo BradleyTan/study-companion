@@ -1,5 +1,5 @@
 import "server-only";
-import { aiConfig, CLOUDFLARE_MODEL, GROQ_MODELS } from "@/lib/ai/providers";
+import { aiConfig, cloudflareModelFor, GROQ_MODELS } from "@/lib/ai/providers";
 import type { AiBudget } from "@/lib/ai/run";
 import { appBudgetFor, DAILY_LIMITS, quotaFrom, type AiKind, type Quota } from "@/lib/limits/ai";
 import { localDayKey, safeTimeZone } from "@/lib/srs/due";
@@ -30,8 +30,9 @@ export async function appAllowanceLeft(repo: Repo, kind: AiKind, now = new Date(
   const day = utcDay(now);
   const groq = appBudgetFor("groq", GROQ_MODELS[kind]);
   if (await repo.appBudgetLeft(day, GROQ_MODELS[kind], groq.requests, groq.tokens)) return true;
-  const cf = appBudgetFor("cloudflare", CLOUDFLARE_MODEL);
-  return cfg.cloudflare ? repo.appBudgetLeft(day, CLOUDFLARE_MODEL, cf.requests, cf.tokens) : false;
+  const cfModel = cloudflareModelFor(kind);
+  const cf = appBudgetFor("cloudflare", cfModel);
+  return cfg.cloudflare ? repo.appBudgetLeft(day, cfModel, cf.requests, cf.tokens) : false;
 }
 
 /** What the quota chip shows; always the server's numbers. */

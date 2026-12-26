@@ -1,5 +1,6 @@
 import "server-only";
 import { chunkPages } from "@/lib/extract/chunk";
+import { isScanSource } from "@/lib/scan/run";
 import { passageHref } from "./cards";
 import type { ChunkRow, Note, Repo } from "./repo/types";
 
@@ -16,20 +17,25 @@ export type PassageView = {
   title: string;
   page: number | null;
   href: string;
+  /** Text read from a scan or photos ("· read from scan"). */
+  scan: boolean;
 };
 
 /** A passage plus where it lives, for the mindmap panel. Null when it's gone or not the student's. */
 export async function passageView(repo: Repo, chunk: ChunkRow): Promise<PassageView | null> {
-  const href = passageHref(chunk.subjectId, { noteId: chunk.noteId, sourceId: chunk.sourceId, chunkId: chunk.id });
-  if (!href) return null;
   if (chunk.noteId) {
+    const href = passageHref(chunk.subjectId, { noteId: chunk.noteId, sourceId: null, chunkId: chunk.id });
     const note = await repo.getNote(chunk.noteId);
-    if (!note) return null;
-    return { chunkId: chunk.id, text: chunk.text, kind: "note", title: note.title || "Untitled note", page: null, href };
+    if (!note || !href) return null;
+    return { chunkId: chunk.id, text: chunk.text, kind: "note", title: note.title || "Untitled note", page: null, href, scan: false };
   }
-  const src = await repo.getSource(chunk.sourceId!);
+  if (!chunk.sourceId) return null;
+  const src = await repo.getSource(chunk.sourceId);
   if (!src) return null;
-  return { chunkId: chunk.id, text: chunk.text, kind: "file", title: src.fileName, page: chunk.page, href };
+  const scan = isScanSource(src);
+  const href = passageHref(chunk.subjectId, { noteId: null, sourceId: chunk.sourceId, chunkId: chunk.id, page: chunk.page, scan });
+  if (!href) return null;
+  return { chunkId: chunk.id, text: chunk.text, kind: "file", title: src.fileName, page: chunk.page, href, scan };
 }
 
 /** What to mark on a note or source page: the card's quote and/or the passage text. */

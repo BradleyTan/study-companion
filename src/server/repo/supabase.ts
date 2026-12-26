@@ -8,8 +8,9 @@ import type { Rating, SrsState, SrsStateNum } from "@/lib/srs/scheduler";
 import type { SubjectColour } from "@/lib/subjects";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatCitation, ChatFeedback, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, MindmapSources, NewTimetableSlot, Note, NoteSummary,
-  Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, ScanPage, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
 } from "./types";
+import type { Rotation } from "@/lib/scan/image";
 import { cleanSkips, MAX_SLOTS, type SlotCore } from "@/lib/timetable/slots";
 import { safeTimeZone } from "@/lib/srs/due";
 import { tokenHash } from "@/lib/timetable/token";
@@ -49,7 +50,25 @@ const toSource = (r: Row): Source => ({
   pageCount: (r.page_count as number | null) ?? null,
   extractStatus: r.extract_status as Source["extractStatus"],
   extractError: (r.extract_error as string | null) ?? null,
+  origin: ((r.origin as string | undefined) ?? "upload") as Source["origin"],
+  scanRunId: (r.scan_run_id as string | null | undefined) ?? null,
+  scanRunAt: (r.scan_run_at as string | null | undefined) ?? null,
   createdAt: r.created_at as string,
+});
+
+const SCAN_PAGE_COLS = "source_id, page, status, text, edited, image_path, image_bytes, image_hash, rotation, read_at, updated_at";
+const toScanPage = (r: Row): ScanPage => ({
+  sourceId: r.source_id as string,
+  page: r.page as number,
+  status: r.status as ScanPage["status"],
+  text: r.text as string,
+  edited: r.edited as boolean,
+  imagePath: (r.image_path as string | null) ?? null,
+  imageBytes: r.image_bytes as number,
+  imageHash: (r.image_hash as string | null) ?? null,
+  rotation: r.rotation as Rotation,
+  readAt: (r.read_at as string | null) ?? null,
+  updatedAt: r.updated_at as string,
 });
 
 const toChunk = (r: Row): ChunkRow => ({
@@ -476,6 +495,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       if (patch.extractError !== undefined) row.extract_error = patch.extractError;
       if (patch.pageCount !== undefined) row.page_count = patch.pageCount;
       if (patch.sizeBytes !== undefined) row.size_bytes = patch.sizeBytes;
+      if (patch.origin !== undefined) row.origin = patch.origin;
       fail((await admin().from("sources").update(row).eq("id", id).eq("user_id", userId)).error, "updateSource");
     },
     async deleteSource(id) {
@@ -493,11 +513,27 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     async uploadStats(sinceIso) {
       const [log, sources] = await Promise.all([
         db.from("upload_log").select("id", { count: "exact", head: true }).gte("created_at", sinceIso),
-        db.from("sources").select("size_bytes"),
+        db.from("sources").select("id, kind, size_bytes"),
       ]);
       fail(log.error, "uploadStats");
       fail(sources.error, "uploadStats");
-      return { countSince: log.count ?? 0, totalBytes: (sources.data ?? []).reduce((n, r) => n + (r.size_bytes as number), 0) };
+      // Page pictures of scanned PDFs count too (a photo set's pictures are its size already).
+      const photoSets = new Set((sources.data ?? []).filter((r) => r.kind === "photos").map((r) => r.id as string));
+      let pictures = 0;
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await db.from("source_pages").select("source_id, image_bytes").gt("image_bytes", 0).order("id").range(from, from + 999);
+        fail(error, "uploadStats");
+        for (const r of data ?? []) if (!photoSets.has(r.source_id as string)) pictures += r.image_bytes as number;
+        if (!data || data.length < 1000) break;
+      }
+      // What is really stored under the student's folder counts too (security review SR-1): an
+      // uploaded picture that was never checked, or a file whose sources row was deleted directly,
+      // has no row with its size. Server-only function (it reads storage.objects).
+      const stored = await admin().rpc("storage_bytes_used", { p_user_id: userId });
+      fail(stored.error, "uploadStats");
+      const rows = (sources.data ?? []).reduce((n, r) => n + (r.size_bytes as number), 0) + pictures;
+      const storedBytes = Number(stored.data ?? 0);
+      return { countSince: log.count ?? 0, totalBytes: Math.max(rows, storedBytes), rowBytes: rows, storedBytes };
     },
     async recordUpload(bytes) {
       fail((await admin().from("upload_log").insert({ user_id: userId, bytes })).error, "recordUpload");
@@ -1049,6 +1085,83 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       fail((await admin().from("calendar_links").delete().eq("user_id", userId)).error, "deleteCalendarLink");
     },
 
+    // ---- Phase 2: reading scans ----
+    // Page rows are read-only to students: reads use their own client (RLS), writes the secret
+    // key pinned to the student's id. The composite foreign key keeps a page on its own source.
+    async listScanPages(sourceId) {
+      const { data, error } = await db.from("source_pages").select(SCAN_PAGE_COLS).eq("source_id", sourceId).order("page");
+      fail(error, "listScanPages");
+      return (data ?? []).map(toScanPage);
+    },
+    async ensureScanPages(sourceId, count, images = []) {
+      const pathOf = new Map(images.map((i) => [i.page, i.path]));
+      const rows = Array.from({ length: count }, (_, i) => ({ user_id: userId, source_id: sourceId, page: i + 1, image_path: pathOf.get(i + 1) ?? null }));
+      for (let i = 0; i < rows.length; i += 200) {
+        const { error } = await admin().from("source_pages").upsert(rows.slice(i, i + 200), { onConflict: "source_id,page", ignoreDuplicates: true });
+        fail(error, "ensureScanPages");
+      }
+    },
+    async updateScanPage(sourceId, page, patch) {
+      const row: Row = {};
+      if (patch.status !== undefined) row.status = patch.status;
+      if (patch.text !== undefined) row.text = patch.text;
+      if (patch.edited !== undefined) row.edited = patch.edited;
+      if (patch.imagePath !== undefined) row.image_path = patch.imagePath;
+      if (patch.imageBytes !== undefined) row.image_bytes = patch.imageBytes;
+      if (patch.imageHash !== undefined) row.image_hash = patch.imageHash;
+      if (patch.rotation !== undefined) row.rotation = patch.rotation;
+      if (patch.readAt !== undefined) row.read_at = patch.readAt;
+      const { data, error } = await admin().from("source_pages").update(row).eq("source_id", sourceId).eq("page", page).eq("user_id", userId).select(SCAN_PAGE_COLS).maybeSingle();
+      fail(error, "updateScanPage");
+      return data ? toScanPage(data) : null;
+    },
+    async scanCounts(sourceIds) {
+      if (!sourceIds.length) return [];
+      const counts = new Map<string, { sourceId: string; pageCount: number; read: number; waiting: number }>();
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await db.from("source_pages").select("source_id, status").in("source_id", sourceIds).order("id").range(from, from + 999);
+        fail(error, "scanCounts");
+        for (const r of data ?? []) {
+          const id = r.source_id as string;
+          const c = counts.get(id) ?? { sourceId: id, pageCount: 0, read: 0, waiting: 0 };
+          c.pageCount++;
+          if (r.status === "read") c.read++;
+          if (r.status === "waiting") c.waiting++;
+          counts.set(id, c);
+        }
+        if (!data || data.length < 1000) break;
+      }
+      return [...counts.values()];
+    },
+    async claimScanRun(sourceId, runId, staleBeforeIso) {
+      // One atomic UPDATE: free, already ours, or stale. runId is a checked UUID; the time is quoted.
+      const { data, error } = await admin()
+        .from("sources")
+        .update({ scan_run_id: runId, scan_run_at: new Date().toISOString() })
+        .eq("id", sourceId)
+        .eq("user_id", userId)
+        .or(`scan_run_id.is.null,scan_run_id.eq.${runId},scan_run_at.lt."${staleBeforeIso}"`)
+        .select("id");
+      fail(error, "claimScanRun");
+      return (data ?? []).length === 1;
+    },
+    async releaseScanRun(sourceId, runId) {
+      fail((await admin().from("sources").update({ scan_run_id: null, scan_run_at: null }).eq("id", sourceId).eq("user_id", userId).eq("scan_run_id", runId)).error, "releaseScanRun");
+    },
+    async replaceSourcePageChunks(sourceId, subjectId, page, chunks) {
+      const cur = await admin().from("chunks").select("id, ordinal, page, content_hash").eq("source_id", sourceId).eq("page", page).eq("user_id", userId);
+      fail(cur.error, "replaceSourcePageChunks");
+      const existing = (cur.data ?? []).map((r) => ({ id: r.id as string, ordinal: r.ordinal as number, page: (r.page as number | null) ?? null, contentHash: r.content_hash as string }));
+      const plan = planChunkSync(existing, chunks);
+      if (plan.remove.length) fail((await admin().from("chunks").delete().in("id", plan.remove).eq("user_id", userId)).error, "replaceSourcePageChunks");
+      const before = new Map(existing.map((c) => [c.id, c.ordinal]));
+      for (const k of plan.keep) {
+        if (before.get(k.id) === k.ordinal) continue;
+        fail((await admin().from("chunks").update({ ordinal: k.ordinal }).eq("id", k.id).eq("user_id", userId)).error, "replaceSourcePageChunks");
+      }
+      if (plan.insert.length) fail((await admin().from("chunks").insert(chunkRows(subjectId, { source_id: sourceId }, plan.insert))).error, "replaceSourcePageChunks");
+    },
+
     async getProfile(): Promise<Profile> {
       const { data, error } = await db.from("profiles").select(PROFILE_COLS).maybeSingle();
       fail(error, "getProfile");
@@ -1082,7 +1195,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       fail((await db.from("profiles").upsert(row)).error, "updateProfile");
     },
     async exportAll(): Promise<ExportBundle> {
-      const [subjects, notesRes, sourcesRes, chunksRes, profile, cardsRes, reviewsRes, mapsRes, quizzesRes, attemptsRes, answersRes, weakRes, questionsRes, chatRes, studyRes, slotsRes] = await Promise.all([
+      const [subjects, notesRes, sourcesRes, chunksRes, profile, cardsRes, reviewsRes, mapsRes, quizzesRes, attemptsRes, answersRes, weakRes, questionsRes, chatRes, studyRes, slotsRes, pagesRes] = await Promise.all([
         repo.listSubjects(),
         db.from("notes").select("*"),
         db.from("sources").select("*"),
@@ -1099,6 +1212,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
         allRows("chat_messages", "created_at"),
         allRows("study_sessions", "started_at"),
         allRows("timetable_slots", "start_date"),
+        allRows("source_pages", "created_at"),
       ]);
       fail(notesRes.error, "export notes");
       fail(sourcesRes.error, "export sources");
@@ -1114,6 +1228,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
         subjects,
         notes: (notesRes.data ?? []).map((r) => ({ ...toNoteSummary(r), contentJson: r.content_json, contentText: r.content_text })),
         sources: (sourcesRes.data ?? []).map((r) => ({ ...toSource(r), extractedText: (textBySource.get(r.id as string) ?? []).join("\n\n") })),
+        scanPages: pagesRes.map((r) => { const p = toScanPage(r); return { sourceId: p.sourceId, page: p.page, status: p.status, text: p.text, edited: p.edited }; }),
         flashcards: cardsRes.map(toFlashcard),
         cardReviews: reviewsRes.map(toReview),
         mindmaps: mapsRes.map(toMindmap),

@@ -3,9 +3,14 @@ import { inputHash } from "@/lib/ai/cache";
 import { fitPassages } from "@/lib/ai/prompts";
 import { MINDMAP_MAX_CHARS } from "@/lib/ai/tasks";
 import type { MindmapGraph } from "@/lib/ai/types";
+import { isScanSource, pickerLine } from "@/lib/scan/run";
 import type { ChunkRow, Mindmap, MindmapSources, Repo } from "./repo/types";
 
-export type MindmapSourceOption = { id: string; kind: "note" | "file"; title: string; chars: number };
+export type MindmapSourceOption = {
+  id: string; kind: "note" | "file"; title: string; chars: number;
+  /** Scanned sources: "8 of 12 pages read · read from scan" (scan-reading.md 6). */
+  sub?: string;
+};
 
 /** Notes with text and ready files, with how much text each holds (for "Choose sources"). */
 export async function mindmapSourceOptions(repo: Repo, subjectId: string): Promise<{ options: MindmapSourceOption[]; chunks: ChunkRow[] }> {
@@ -15,9 +20,14 @@ export async function mindmapSourceOptions(repo: Repo, subjectId: string): Promi
     const k = c.noteId ?? c.sourceId!;
     chars.set(k, (chars.get(k) ?? 0) + c.text.length);
   }
+  const ready = files.filter((f) => f.extractStatus === "ready");
+  const scans = new Map((await repo.scanCounts(ready.filter(isScanSource).map((f) => f.id))).map((c) => [c.sourceId, c]));
   const options: MindmapSourceOption[] = [
     ...notes.filter((n) => (chars.get(n.id) ?? 0) > 0).map((n) => ({ id: n.id, kind: "note" as const, title: n.title || "Untitled note", chars: chars.get(n.id) ?? 0 })),
-    ...files.filter((f) => f.extractStatus === "ready").map((f) => ({ id: f.id, kind: "file" as const, title: f.fileName, chars: chars.get(f.id) ?? 0 })),
+    ...ready.map((f) => {
+      const scan = scans.get(f.id);
+      return { id: f.id, kind: "file" as const, title: f.fileName, chars: chars.get(f.id) ?? 0, ...(scan ? { sub: pickerLine(scan).sub } : {}) };
+    }),
   ];
   return { options, chunks };
 }
