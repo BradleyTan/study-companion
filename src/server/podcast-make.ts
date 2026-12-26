@@ -14,7 +14,7 @@ import { isScanSource } from "@/lib/scan/run";
 import { makePodcastInput } from "@/lib/validation";
 import { firstIssue, type ActionResult } from "./actions/result";
 import { appBudget, quotaFor, studentDay } from "./ai";
-import type { ChunkRow, Repo } from "./repo/types";
+import type { ChunkRow } from "./repo/types";
 import { getRepo } from "./session";
 import { sourceChunks } from "./source-select";
 

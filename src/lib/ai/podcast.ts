@@ -10,7 +10,7 @@ import {
 import { contradictsPassage } from "./contradict";
 import { DATA_RULES, defuse, passagesBlock } from "./prompts";
 import { bestSentence, isGrounded, resolvePassage } from "./schemas";
-import { clip, collapse, normaliseFront, words } from "./text";
+import { clip, collapse, normaliseFront, overlap, words } from "./text";
 import type { ChatMessage, Passage } from "./types";
 
 /** How the conversation is written (podcast.md 2.4 "Prompt"). */
@@ -99,7 +99,13 @@ function groundedCites(t: string, rawRefs: string[], passages: Passage[]): { cit
   if (cited.length < 1 || cited.length > 2) return null;
   const joined = cited.map((p) => p.text).join("\n");
   if (!isGrounded(t, joined) || contradictsPassage(t, joined)) return null;
-  return { cites: cited.map((p) => ({ chunkId: p.chunkId, quote: clip(bestSentence(p, t), QUOTE_MAX) })), refs: cited.map((p) => p.ref) };
+  return { cites: cited.map((p) => ({ chunkId: p.chunkId, quote: clip(quoteFor(p, t), QUOTE_MAX) })), refs: cited.map((p) => p.ref) };
+}
+
+/** The cited sentence, read paragraph by paragraph so a note's title line never joins its first sentence. */
+function quoteFor(p: Passage, about: string): string {
+  const picks = p.text.split(/\n\s*\n/).filter((para) => para.trim()).map((para) => bestSentence({ ...p, text: para }, about));
+  return picks.reduce((best, s) => (overlap(s, about) > overlap(best, about) ? s : best), picks[0] ?? bestSentence(p, about));
 }
 
 /**

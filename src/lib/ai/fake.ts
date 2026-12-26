@@ -184,20 +184,33 @@ export function fakeNotes(passages: Passage[], title: string) {
  */
 export function fakePodcast(passages: Passage[], length: "quick" | "standard") {
   const want = length === "quick" ? 6 : 12;
-  const first = passages.length ? sentences(passages[0].text)[0] ?? "" : "";
-  const lines: { speaker: "sam" | "jo"; text: string; passages: string[] }[] = [];
-  let teach = 0;
-  for (const p of passages) {
-    let taken = 0;
-    for (const s of sentences(p.text)) {
-      if (teach >= want || taken >= 4) break;
-      if (s.length < 25 || s.length > 300) continue;
-      lines.push({ speaker: "jo", text: `What should we know about ${label(s)}?`, passages: [] });
-      lines.push({ speaker: "sam", text: s, passages: [p.ref] });
-      taken++;
-      teach++;
+  // A note's passages start with its title on its own line: never part of the first sentence.
+  const said = (text: string) => text.split(/\n\s*\n/).flatMap((para) => sentences(para));
+  const first = passages.length ? said(passages[0].text).find((s) => s.length >= 25) ?? said(passages[0].text)[0] ?? "" : "";
+  const fits = (s: string) => s.length >= 25 && s.length <= 300;
+  // Up to 4 sentences from each passage first (podcast.md 12), so a long note is spread out; if
+  // that isn't enough (a short note is one passage), the rest are taken in order. So a note with
+  // 6 or more qualifying sentences always makes an episode, as the spec's e2e cases expect.
+  const picked: { p: Passage; s: string }[] = [];
+  const used = new Set<string>();
+  for (const pass of [4, Infinity]) {
+    for (const p of passages) {
+      let taken = picked.filter((x) => x.p === p).length;
+      for (const s of said(p.text)) {
+        if (picked.length >= want || taken >= pass) break;
+        const key = `${p.ref}\u0000${s}`;
+        if (!fits(s) || used.has(key)) continue;
+        used.add(key);
+        picked.push({ p, s });
+        taken++;
+      }
     }
-    if (teach >= want) break;
   }
+  const order = new Map(passages.map((p, i) => [p.ref, i]));
+  picked.sort((a, b) => order.get(a.p.ref)! - order.get(b.p.ref)! || a.p.text.indexOf(a.s) - b.p.text.indexOf(b.s));
+  const lines = picked.flatMap(({ p, s }) => [
+    { speaker: "jo" as const, text: `What should we know about ${label(s)}?`, passages: [] as string[] },
+    { speaker: "sam" as const, text: s, passages: [p.ref] },
+  ]);
   return { title: `Talking through ${label(first)}`, lines };
 }

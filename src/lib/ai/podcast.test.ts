@@ -154,7 +154,7 @@ describe("fake podcast (demo mode)", () => {
   it("alternates Jo's question and Sam's sentence word for word, 6 teaching lines for Quick and 12 for Standard", () => {
     const many: Passage[] = [{ chunkId: "c1", ref: "p1", page: null, text: Array.from({ length: 8 }, (_, i) => `Sentence number ${i + 1} explains a key idea about cells.`).join(" ") }];
     const quick = fakePodcast(many, "quick");
-    expect(quick.lines).toHaveLength(8); // up to 4 sentences per passage
+    expect(quick.lines).toHaveLength(12); // 4 per passage first, then the rest in order
     const both = [...many, { ...many[0], chunkId: "c2", ref: "p2" }, { ...many[0], chunkId: "c3", ref: "p3" }];
     expect(fakePodcast(both, "quick").lines.filter((l) => l.speaker === "sam")).toHaveLength(6);
     expect(fakePodcast(both, "standard").lines.filter((l) => l.speaker === "sam")).toHaveLength(12);
