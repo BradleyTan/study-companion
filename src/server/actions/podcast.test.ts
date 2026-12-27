@@ -165,6 +165,26 @@ describe("makePodcast", () => {
     }
   });
 
+  it("Groq's daily refusal is 'allowance' (try tomorrow), marks the model used up and gives the go back", async () => {
+    const { subjectId, noteId } = await setup();
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 429, headers: { "retry-after": "5000", "x-ratelimit-remaining-requests": "0" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const before = new Map([...store.appUsage].map(([k, v]) => [k, { ...v }]));
+    try {
+      const r = await makePodcast(input(subjectId, noteId));
+      expect(r.ok && r.result).toMatchObject({ status: "allowance", quota: { used: 0, appAllowanceLeft: false } });
+      expect(await used()).toBe(0);
+      // The next student doesn't ask Groq again today.
+      const again = await makePodcast(input(subjectId, noteId));
+      expect(again.ok && again.result).toMatchObject({ status: "allowance" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      store.appUsage.clear();
+      for (const [k, v] of before) store.appUsage.set(k, v);
+    }
+  });
+
   it("cancel aborts the AI request, refunds the go and saves nothing", async () => {
     const { subjectId, noteId } = await setup();
     vi.stubEnv("GROQ_API_KEY", "test-key");

@@ -32,9 +32,29 @@ export type CallOptions = { reasoningEffort?: "low" | "none"; temperature?: numb
 export type Provider = "groq" | "cloudflare";
 export type CallResult = { text: string; inputTokens: number; outputTokens: number };
 
+/**
+ * A Retry-After longer than this means the daily allowance is spent, not the per-minute one
+ * (Groq's per-minute limits clear within a minute; its daily request and token limits reset later).
+ */
+export const DAILY_LIMIT_RETRY_SEC = 120;
+
 /** Free allowance used up (HTTP 429) or request too big for the per-minute limit. */
 export class AiRateLimited extends Error {
-  constructor(public retryAfterSec: number | null = null) { super("rate limited"); }
+  /**
+   * `daily`: the provider's daily allowance for this model is spent (Groq: 429 with no requests
+   * left today, or a Retry-After past DAILY_LIMIT_RETRY_SEC), so asking again today is pointless.
+   */
+  constructor(public retryAfterSec: number | null = null, public daily = false) { super("rate limited"); }
+}
+
+/** Reads a 429/413 answer: how long to wait, and whether the daily allowance is spent. */
+export function rateLimitFrom(status: number, headers: Pick<Headers, "get">): AiRateLimited {
+  const ra = Number(headers.get("retry-after"));
+  const retryAfter = Number.isFinite(ra) && ra > 0 ? ra : null;
+  // x-ratelimit-remaining-requests always counts requests per DAY on Groq (rate-limits docs).
+  const noRequestsLeft = headers.get("x-ratelimit-remaining-requests")?.trim() === "0";
+  const daily = status === 429 && (noRequestsLeft || (retryAfter !== null && retryAfter > DAILY_LIMIT_RETRY_SEC));
+  return new AiRateLimited(retryAfter, daily);
 }
 /** Network trouble, timeouts and server errors. */
 export class AiUnavailable extends Error {}
@@ -81,10 +101,7 @@ async function post(url: string, token: string, body: unknown, timeoutMs: number
     if (cancel?.aborted) throw new AiCancelled(true);
     throw new AiUnavailable("network");
   }
-  if (res.status === 429 || res.status === 413) {
-    const ra = Number(res.headers.get("retry-after"));
-    throw new AiRateLimited(Number.isFinite(ra) && ra > 0 ? ra : null);
-  }
+  if (res.status === 429 || res.status === 413) throw rateLimitFrom(res.status, res.headers);
   if (!res.ok) {
     // Never log the request (it holds the student's notes); the status is enough.
     throw new AiUnavailable(`HTTP ${res.status}`);

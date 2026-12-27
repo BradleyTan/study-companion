@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27 · AI limits match Groq's free plan
+- Groq's free plan is now 100 requests a day per model (checked on its rate-limits page). The app's own daily stop for `openai/gpt-oss-120b` and `openai/gpt-oss-20b` is lowered from 900 to **90 requests** (tokens stay at 180,000), so students get "try tomorrow" before Groq starts refusing.
+- When Groq still refuses with its daily limit (429 with no requests left today, or a Retry-After over 2 minutes), that model is marked used up for the rest of the day: later requests skip straight to the Cloudflare fallback or "try tomorrow", and podcasts and scan reading no longer say "busy, try in a minute" all day (security finding PA-3). A short Retry-After is still "busy".
+- Tests: `rateLimitFrom` (daily vs per-minute), the provider chain marking the model used up and falling back, and podcasts answering "allowance" with no second Groq call.
+
 ## 2026-12-26 · Phase 2: podcast audio (built, waiting for QA, security and review)
 - **Podcasts (new, `/subjects/[id]/podcasts`):** a shelf of episodes (newest first, 20 at a time) with "New", "Listened" and "Carry on · line 12 of 46", Rename (≤ 80 characters), Make again (same sources, ranges and length; deleted sources left out with a hint) and Delete with Undo. Empty, no-sources, loading, error and "this browser can't speak" states. Spec `docs/design/screens/podcast.md`.
 - **Make a podcast:** tick up to 5 notes and lecture files ("Pick up to 5."), page ranges for long files (shared fields, "Sam and Jo will skim pages 1–20…"), a coverage line, Quick (~3 min) or Standard (~6 min). Writing animation with Cancel (aborts the request, the go is given back); closing keeps it running and a toast says when it's ready. Ready step, and every message (limit, allowance, muddled, nothing to talk about, already made with "Make a fresh take", shelf full, not set up). Also from the "⋯" menu on note rows and ready file rows.

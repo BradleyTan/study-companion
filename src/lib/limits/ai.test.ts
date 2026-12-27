@@ -17,8 +17,8 @@ describe("AI quotas", () => {
   });
 
   it("gives each Groq model its own app-wide budget, under the free plan's daily limit", () => {
-    expect(appBudgetFor("groq", "openai/gpt-oss-120b")).toEqual({ requests: 900, tokens: 180_000 });
-    expect(appBudgetFor("groq", "openai/gpt-oss-20b")).toEqual({ requests: 900, tokens: 180_000 });
+    expect(appBudgetFor("groq", "openai/gpt-oss-120b")).toEqual({ requests: 90, tokens: 180_000 });
+    expect(appBudgetFor("groq", "openai/gpt-oss-20b")).toEqual({ requests: 90, tokens: 180_000 });
     expect(appBudgetFor("groq", "some/other-model")).toEqual(APP_BUDGET.groq);
     expect(appBudgetFor("cloudflare", "@cf/meta/llama-3.1-8b-instruct-fast")).toEqual(APP_BUDGET.cloudflare);
   });

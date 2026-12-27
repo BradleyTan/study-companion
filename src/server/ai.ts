@@ -20,6 +20,8 @@ export function appBudget(repo: Repo, now = new Date()): AiBudget {
       return repo.reserveAppBudget(day, model, b.requests, b.tokens);
     },
     addTokens: (_provider, model, tokens) => repo.addAppTokens(day, model, tokens),
+    // Spend the rest of today's token budget: reserve() and appBudgetLeft() then say "used up".
+    exhausted: (provider, model) => repo.addAppTokens(day, model, appBudgetFor(provider, model).tokens),
   };
 }
 
