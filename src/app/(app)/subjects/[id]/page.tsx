@@ -15,6 +15,7 @@ import { isScanSource } from "@/lib/scan/run";
 import { id as idSchema } from "@/lib/validation";
 import { quotaFor } from "@/server/ai";
 import { subjectDue } from "@/server/cards";
+import { podcastCount } from "@/server/podcast";
 import { subjectQuizSummary } from "@/server/quiz";
 import { todayKeyFor } from "@/server/progress";
 import { getRepo } from "@/server/session";
@@ -35,7 +36,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
   const subject = await repo.getSubject(id);
   if (!subject) notFound();
   const todayKey = todayKeyFor((await repo.getProfile().catch(() => null))?.timezone ?? "UTC", nowMs());
-  const [notes, sources, due, mindmap, quiz, chat, next] = await Promise.all([
+  const [notes, sources, due, mindmap, quiz, chat, next, podcasts] = await Promise.all([
     repo.listNotes(id),
     repo.listSources(id),
     // Counts that fail to load just leave the tile without its sub-line.
@@ -47,6 +48,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
     Promise.all([repo.listSlots(), repo.getProfile()])
       .then(([slots, p]) => nextForSubject(slots, subject, nowMs(), p.timezone, p.weekStart))
       .catch(() => undefined),
+    podcastCount(repo, id).catch(() => null),
   ]);
 
   // Scanned PDFs and photo sets: pages read so far, and today's page reads (scan-reading.md 2).
@@ -64,7 +66,7 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
     <div className="flex flex-col gap-8" style={subjectStyle(subject.colour)}>
       <SubjectHeader subject={subject} todayKey={todayKey} />
       {empty && <StartHere subjectId={id} />}
-      <StudyTools empty={empty} subjectId={id} due={due?.total ?? null} cards={due?.cards ?? null} mindmapUpdatedAt={mindmap === undefined ? undefined : mindmap?.createdAt ?? null} quiz={quiz} chat={chat} />
+      <StudyTools empty={empty} subjectId={id} due={due?.total ?? null} cards={due?.cards ?? null} mindmapUpdatedAt={mindmap === undefined ? undefined : mindmap?.createdAt ?? null} quiz={quiz} chat={chat} podcasts={podcasts} />
       {quiz && <WeakStrip subjectId={id} count={quiz.weak.count} names={quiz.weak.names} />}
       <StudyStrip subjectId={id} name={subject.name} next={next} />
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">

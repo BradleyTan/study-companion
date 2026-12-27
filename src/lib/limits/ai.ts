@@ -1,6 +1,6 @@
 // Free-plan AI limits. docs/PLAN.md sections 3b and 4.
 
-export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan";
+export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan" | "podcast";
 
 /**
  * Reading scans and handwritten notes (scan-reading.md section 1): page reads per student per
@@ -9,21 +9,28 @@ export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "sca
  */
 export const SCAN_PAGE_READS = 10;
 
+/**
+ * Podcast episodes per student per local day (podcast.md section 7). One episode is the heaviest
+ * request in the app (~5,000–6,500 tokens of gpt-oss-120b, whose app-wide budget is shared with
+ * quizzes, chat, mindmaps and study notes), so 3 keeps one keen student to about a tenth of it.
+ */
+export const PODCAST_EPISODES = 3;
+
 /** Successful, non-cached generations per student per local day. */
-export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS };
+export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS, podcast: PODCAST_EPISODES };
 
 /**
  * Tries per student per local day, failed ones included. A failed generation gives the go
  * back, but it still used the shared allowance, so retries can't be endless.
  */
-export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3 };
+export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3 };
 
 /**
  * App-wide daily budget per model, kept below the free plan's limits so students get a
  * friendly "try tomorrow" instead of errors. Groq free plan: ~1,000 requests and
  * 200,000 tokens a day per model. Cloudflare Workers AI: 10,000 neurons a day.
  * Each model is counted on its own (`ai_app_usage` is keyed by day and model), so
- * `openai/gpt-oss-120b` (quizzes, chat, mindmaps, study notes) has its own budget beside
+ * `openai/gpt-oss-120b` (quizzes, chat, mindmaps, study notes, podcasts) has its own budget beside
  * `openai/gpt-oss-20b` (flashcards); see `appBudgetFor`.
  */
 export const APP_BUDGET: Record<"groq" | "cloudflare", { requests: number; tokens: number }> = {
@@ -33,7 +40,10 @@ export const APP_BUDGET: Record<"groq" | "cloudflare", { requests: number; token
 
 /**
  * Per-model overrides of APP_BUDGET. Groq's free plan gives gpt-oss-120b the same daily
- * allowance as gpt-oss-20b (1,000 requests, 200,000 tokens), counted separately.
+ * allowance as gpt-oss-20b, counted separately. Note (checked 2026-12-26): Groq's docs now list the
+ * free plan as 10 requests a minute and 100 requests a day per model (200,000 tokens a day), lower
+ * than the ~1,000 a day these request caps assume; past 100 Groq answers 429 and the Cloudflare
+ * fallback takes over. Lowering these shared caps is left to its own change (docs/PLAN.md 3k).
  */
 export const MODEL_BUDGET: Record<string, { requests: number; tokens: number }> = {
   "openai/gpt-oss-20b": { requests: 900, tokens: 180_000 },
@@ -89,6 +99,14 @@ export const CHAT_MAX_CHARS = 7_200;
  * to fit gpt-oss-120b's 8,000 tokens a minute.
  */
 export const NOTES_MAX_CHARS = 10_000;
+
+/**
+ * Podcast episodes (podcast.md 2.4): passages per request, same as study notes. About 2,500
+ * tokens of passages + ~700 of rules + a script of up to 3,500 tokens stays under gpt-oss-120b's
+ * 8,000 tokens a minute. Up to 5 sources per episode; more text than this is sampled evenly.
+ */
+export const PODCAST_MAX_CHARS = 10_000;
+export const PODCAST_MAX_SOURCES = 5;
 
 /** Chip text, always a full sentence ("3 of 5 left today"). */
 export function quotaLabel(q: Pick<Quota, "left" | "limit">): string {

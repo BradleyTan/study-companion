@@ -8,8 +8,9 @@ import type { Rating, SrsState, SrsStateNum } from "@/lib/srs/scheduler";
 import type { SubjectColour } from "@/lib/subjects";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatCitation, ChatFeedback, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, MindmapSources, NewTimetableSlot, Note, NoteSummary,
-  Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, ScanPage, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  PodcastEpisode, PodcastSummary, Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, ScanPage, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
 } from "./types";
+import type { PodcastLength, PodcastLine, PodcastSource } from "@/lib/podcast/script";
 import type { Rotation } from "@/lib/scan/image";
 import { cleanSkips, MAX_SLOTS, type SlotCore } from "@/lib/timetable/slots";
 import { safeTimeZone } from "@/lib/srs/due";
@@ -149,6 +150,28 @@ const toQuiz = (r: Row): Quiz => ({
   createdAt: iso(r.created_at)!,
   deletedAt: iso(r.deleted_at),
 });
+/** The shelf's columns: everything but the script (a lines_json can be 40 KB). */
+const PODCAST_SUMMARY_COLS = "id, subject_id, title, length, line_count, word_count, sources_json, sampled, input_hash, created_at, updated_at, deleted_at";
+const toPodcastSummary = (r: Row): PodcastSummary => ({
+  id: r.id as string,
+  subjectId: r.subject_id as string,
+  title: r.title as string,
+  length: r.length as PodcastLength,
+  wordCount: r.word_count as number,
+  sources: (r.sources_json as PodcastSource[] | null) ?? [],
+  sampled: r.sampled as boolean,
+  inputHash: r.input_hash as string,
+  createdAt: iso(r.created_at)!,
+  updatedAt: iso(r.updated_at)!,
+  deletedAt: iso(r.deleted_at),
+  lineCount: r.line_count as number,
+});
+const toPodcast = (r: Row): PodcastEpisode => {
+  const { lineCount, ...rest } = toPodcastSummary(r);
+  void lineCount;
+  return { ...rest, lines: (r.lines_json as PodcastLine[] | null) ?? [] };
+};
+
 const toQuestion = (r: Row): Question => ({
   id: r.id as string,
   quizId: r.quiz_id as string,
@@ -1162,6 +1185,50 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       if (plan.insert.length) fail((await admin().from("chunks").insert(chunkRows(subjectId, { source_id: sourceId }, plan.insert))).error, "replaceSourcePageChunks");
     },
 
+    // ---- Phase 2: podcast audio ----
+    // Students read their own episodes (RLS); every write uses the secret key pinned to them.
+    async listPodcasts(subjectId) {
+      const { data, error } = await db.from("podcast_episodes").select(PODCAST_SUMMARY_COLS).eq("subject_id", subjectId).is("deleted_at", null)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(100);
+      fail(error, "listPodcasts");
+      return ((data ?? []) as unknown as Row[]).map(toPodcastSummary);
+    },
+    async getPodcast(id) {
+      const { data, error } = await db.from("podcast_episodes").select("*").eq("id", id).maybeSingle();
+      fail(error, "getPodcast");
+      return data ? toPodcast(data) : null;
+    },
+    async findPodcastByHash(subjectId, inputHash) {
+      const { data, error } = await db.from("podcast_episodes").select(PODCAST_SUMMARY_COLS).eq("subject_id", subjectId).eq("input_hash", inputHash).is("deleted_at", null)
+        .order("created_at", { ascending: false }).limit(1);
+      fail(error, "findPodcastByHash");
+      const row = (data as unknown as Row[] | null)?.[0];
+      return row ? toPodcastSummary(row) : null;
+    },
+    async countPodcasts(subjectId) {
+      const { count, error } = await db.from("podcast_episodes").select("id", { count: "exact", head: true }).eq("subject_id", subjectId);
+      fail(error, "countPodcasts");
+      return count ?? 0;
+    },
+    async createPodcast(input) {
+      const { data, error } = await admin().from("podcast_episodes").insert({
+        user_id: userId, subject_id: input.subjectId, title: input.title, length: input.length, lines_json: input.lines, line_count: input.lines.length, word_count: input.wordCount,
+        sources_json: input.sources, sampled: input.sampled, input_hash: input.inputHash,
+      }).select("*").single();
+      if (error?.message.includes("podcast limit reached")) throw new Error("podcast limit reached");
+      fail(error, "createPodcast");
+      return toPodcast(data);
+    },
+    async renamePodcast(id, title) {
+      fail((await admin().from("podcast_episodes").update({ title }).eq("id", id).eq("user_id", userId)).error, "renamePodcast");
+    },
+    async setPodcastDeleted(id, deleted) {
+      fail((await admin().from("podcast_episodes").update({ deleted_at: deleted ? new Date().toISOString() : null }).eq("id", id).eq("user_id", userId)).error, "setPodcastDeleted");
+    },
+    async purgeDeletedPodcasts(subjectId, beforeIso) {
+      fail((await admin().from("podcast_episodes").delete().eq("subject_id", subjectId).eq("user_id", userId).lt("deleted_at", beforeIso)).error, "purgeDeletedPodcasts");
+    },
+
     async getProfile(): Promise<Profile> {
       const { data, error } = await db.from("profiles").select(PROFILE_COLS).maybeSingle();
       fail(error, "getProfile");
@@ -1195,7 +1262,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       fail((await db.from("profiles").upsert(row)).error, "updateProfile");
     },
     async exportAll(): Promise<ExportBundle> {
-      const [subjects, notesRes, sourcesRes, chunksRes, profile, cardsRes, reviewsRes, mapsRes, quizzesRes, attemptsRes, answersRes, weakRes, questionsRes, chatRes, studyRes, slotsRes, pagesRes] = await Promise.all([
+      const [subjects, notesRes, sourcesRes, chunksRes, profile, cardsRes, reviewsRes, mapsRes, quizzesRes, attemptsRes, answersRes, weakRes, questionsRes, chatRes, studyRes, slotsRes, pagesRes, podcastsRes] = await Promise.all([
         repo.listSubjects(),
         db.from("notes").select("*"),
         db.from("sources").select("*"),
@@ -1213,6 +1280,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
         allRows("study_sessions", "started_at"),
         allRows("timetable_slots", "start_date"),
         allRows("source_pages", "created_at"),
+        allRows("podcast_episodes", "created_at"),
       ]);
       fail(notesRes.error, "export notes");
       fail(sourcesRes.error, "export sources");
@@ -1241,6 +1309,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
         studySessions: studyRes.map(toStudySession),
         // Live slots only; the calendar link token is never exported.
         timetableSlots: slotsRes.filter((r) => !r.deleted_at).map(toSlot),
+        podcasts: podcastsRes.filter((r) => !r.deleted_at).map(toPodcast),
       };
     },
   };

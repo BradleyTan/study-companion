@@ -822,6 +822,92 @@ select pg_temp.check((select count(*) from public.source_pages where source_id =
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
 
+-- ===== Phase 2: podcast episodes (server-written, read-only to students)
+reset role;
+insert into public.podcast_episodes (id, user_id, subject_id, title, length, lines_json, line_count, word_count, sources_json, input_hash)
+  values ('5a000000-0000-0000-0000-0000000000d1', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'Talking through cells', 'standard',
+          '[{"n":1,"speaker":"sam","kind":"frame","text":"Hi, I''m Sam.","cites":[]}]', 1, 4,
+          '[{"kind":"note","id":"5a000000-0000-0000-0000-0000000000a1","title":"Cells","unit":"page","range":null,"scan":false}]', 'h');
+insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date, 'podcast', 1);
+-- Even the server can't attach an episode to another student's subject, store an unknown length,
+-- more than 100 lines, a line count that doesn't match, more than 5 sources or an 81-character title.
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('bbbbbbbb-0000-0000-0000-000000000002', '5a000000-0000-0000-0000-000000000001', 't', 'quick', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: B episode attached to A subject';
+exception when foreign_key_violation then null; end $$;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 't', 'long', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: unknown podcast length accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 't', 'quick', (select jsonb_agg('{}'::jsonb) from generate_series(1, 101)), 100, 1, 'h');
+  raise exception 'RLS TEST FAILED: 101 podcast lines accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 't', 'quick', '[{}, {}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: podcast line count mismatch accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, sources_json, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 't', 'quick', '[{}]', 1, 1, '[{},{},{},{},{},{}]', 'h');
+  raise exception 'RLS TEST FAILED: 6 podcast sources accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', repeat('x', 81), 'quick', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: 81-character podcast title accepted';
+exception when check_violation then null; end $$;
+-- 50 episodes per subject, deleted ones included.
+insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash, deleted_at)
+  select 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'x', 'quick', '[{}]', 1, 1, 'cap', now() from generate_series(1, 49);
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 't', 'quick', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: 51st podcast episode accepted';
+exception when check_violation then null; end $$;
+delete from public.podcast_episodes where input_hash = 'cap';
+
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.check((select count(*) from public.podcast_episodes) = 1, 'A sees own episode');
+select pg_temp.check((select count from public.ai_usage where kind = 'podcast') = 1, 'A sees own podcast quota');
+-- A can't write episodes or the quota directly (the server does it, after its checks).
+do $$ begin
+  insert into public.podcast_episodes (subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('5a000000-0000-0000-0000-000000000001', 't', 'quick', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: student inserted an episode';
+exception when insufficient_privilege then null; end $$;
+-- No update or delete policy: these change nothing (renames and deletes go through the server).
+update public.podcast_episodes set title = 'forged';
+delete from public.podcast_episodes;
+do $$ begin
+  insert into public.ai_usage (kind, count) values ('podcast', 0);
+  raise exception 'RLS TEST FAILED: student wrote the podcast quota';
+exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select title from public.podcast_episodes where id = '5a000000-0000-0000-0000-0000000000d1') = 'Talking through cells', 'student cannot rename or delete an episode directly');
+
+-- B sees and changes none of it (10_rls grants every privilege, so RLS alone must stop B).
+set role authenticated;
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.podcast_episodes) = 0, 'B cannot see A episodes');
+select pg_temp.check((select count(*) from public.ai_usage where kind = 'podcast') = 0, 'B cannot see A podcast quota');
+update public.podcast_episodes set title = 'pwned';
+delete from public.podcast_episodes;
+do $$ begin
+  insert into public.podcast_episodes (user_id, subject_id, title, length, lines_json, line_count, word_count, input_hash)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'sneaky', 'quick', '[{}]', 1, 1, 'h');
+  raise exception 'RLS TEST FAILED: B inserted an episode for A';
+exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select count(*) from public.podcast_episodes where title = 'pwned') = 0 and (select count(*) from public.podcast_episodes) = 1, 'A episodes unchanged by B');
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+
 -- ===== anon sees nothing
 reset request.jwt.claim.sub;
 set role anon;
@@ -849,7 +935,7 @@ select pg_temp.check((select count(*) from public.notes) + (select count(*) from
   + (select count(*) from public.flashcards) + (select count(*) from public.card_reviews) + (select count(*) from public.mindmaps)
   + (select count(*) from public.quizzes) + (select count(*) from public.questions) + (select count(*) from public.quiz_attempts)
   + (select count(*) from public.answers) + (select count(*) from public.weak_topics) + (select count(*) from public.chat_messages)
-  + (select count(*) from public.source_pages) = 0, 'subject delete cascades');
+  + (select count(*) from public.source_pages) + (select count(*) from public.podcast_episodes) = 0, 'subject delete cascades');
 -- slots stay after their subject is deleted, as "No subject"
 select pg_temp.check((select count(*) from public.timetable_slots where subject_id is null) = 3, 'slots survive subject delete as No subject');
 -- study time stays after its subject is deleted, as "No subject"

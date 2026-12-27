@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { tileLine } from "@/lib/podcast/script";
 import { bestScoreCopy } from "@/lib/quiz/copy";
 import { timeAgo } from "@/lib/time";
 import { useSound } from "./sound-provider";
@@ -12,11 +13,12 @@ export type QuizTileInfo = { quizzes: number; best: { score: number; total: numb
 export const ADD_FIRST = "Add a note first";
 
 /**
- * Study tools on the subject page (subject.md, Steps 2–3): the Review tile on its own row, then
- * Flashcards, Mindmap, Quizzes and Ask your notes (2 × 2 on phones, one row of four from 640 px).
+ * Study tools on the subject page (subject.md, Steps 2–3, podcast.md 1.1): the Review tile on its
+ * own row, then Flashcards, Mindmap, Quizzes, Ask your notes and Podcasts (phones: 2 × 2 with
+ * Podcasts as a full-width row; tablets: 3 + 2 on a 6-column grid; ≥ 900 px: one row of five).
  * `empty`: no notes and no files yet, so every tile says "Add a note first" (tiles stay links).
  */
-export function StudyTools({ subjectId, due, cards, mindmapUpdatedAt, quiz, chat, empty = false }: {
+export function StudyTools({ subjectId, due, cards, mindmapUpdatedAt, quiz, chat, podcasts = null, empty = false }: {
   subjectId: string;
   due: number | null;
   cards: number | null;
@@ -25,6 +27,8 @@ export function StudyTools({ subjectId, due, cards, mindmapUpdatedAt, quiz, chat
   quiz: QuizTileInfo | null;
   /** null: the counts didn't load. */
   chat: { left: number; asked: boolean } | null;
+  /** Episodes in this subject; null: the count didn't load. */
+  podcasts?: number | null;
   empty?: boolean;
 }) {
   const { play } = useSound();
@@ -44,6 +48,7 @@ export function StudyTools({ subjectId, due, cards, mindmapUpdatedAt, quiz, chat
     : quiz.best?.score === 0 ? `Quizzes, ${best!.label}`
     : `Quizzes${best ? `, ${best.label.replace(/^Best score/, "best")}` : ""}, ${count}`;
   const chatLine = empty ? ADD_FIRST : !chat ? null : chat.asked ? `${plural(chat.left, "question")} left today` : "Ask anything in your notes";
+  const podcastLine = empty ? ADD_FIRST : podcasts === null ? null : tileLine(podcasts);
   const name = (tool: string, line: string | null) => (line ? `${tool}, ${line === ADD_FIRST ? line.toLowerCase() : line}` : tool);
   // Neighbours lean opposite ways on the row of four (P3-3).
   const r = (i: number) => ({ ["--r" as string]: i % 2 ? "-1deg" : "1deg" });
@@ -56,26 +61,31 @@ export function StudyTools({ subjectId, due, cards, mindmapUpdatedAt, quiz, chat
           <span className="text-sm font-bold opacity-80">About {plural(minutes, "minute")}</span>
         </Link>
       )}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Link href={`/subjects/${subjectId}/flashcards`} className="tile lift" style={r(0)}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-6 min-[900px]:grid-cols-5">
+        <Link href={`/subjects/${subjectId}/flashcards`} className="tile lift sm:col-span-2 min-[900px]:col-span-1" style={r(0)}
           aria-label={name("Flashcards", cardsLine)} onClick={() => play("click")}>
           <span className="flex items-center gap-2 text-lg font-bold"><span aria-hidden="true">🗂️</span>Flashcards</span>
           {cardsLine && <span className="hint">{cardsLine}</span>}
         </Link>
-        <Link href={`/subjects/${subjectId}/mindmap`} className="tile lift" style={r(1)}
+        <Link href={`/subjects/${subjectId}/mindmap`} className="tile lift sm:col-span-2 min-[900px]:col-span-1" style={r(1)}
           aria-label={name("Mindmap", mapLine)} onClick={() => play("click")}>
           <span className="flex items-center gap-2 text-lg font-bold"><span aria-hidden="true">🌳</span>Mindmap</span>
           {mapLine && <span className="hint">{mapLine}</span>}
         </Link>
-        <Link href={`/subjects/${subjectId}/quizzes`} className="tile lift" style={r(2)}
+        <Link href={`/subjects/${subjectId}/quizzes`} className="tile lift sm:col-span-2 min-[900px]:col-span-1" style={r(2)}
           aria-label={quizName} onClick={() => play("click")}>
           <span className="flex items-center gap-2 text-lg font-bold"><span aria-hidden="true">📝</span>Quizzes</span>
           {quizLine && <span className="hint">{quizLine}</span>}
         </Link>
-        <Link href={`/subjects/${subjectId}/ask`} className="tile lift" style={r(3)} data-testid="ask-tile"
+        <Link href={`/subjects/${subjectId}/ask`} className="tile lift sm:col-span-3 min-[900px]:col-span-1" style={r(3)} data-testid="ask-tile"
           aria-label={name("Ask your notes", chatLine)} onClick={() => play("click")}>
           <span className="flex items-center gap-2 text-lg font-bold"><span aria-hidden="true">💬</span>Ask your notes</span>
           {chatLine && <span className="hint">{chatLine}</span>}
+        </Link>
+        <Link href={`/subjects/${subjectId}/podcasts`} className="tile lift col-span-2 max-sm:min-h-16 max-sm:flex-row max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:gap-x-3 sm:col-span-3 min-[900px]:col-span-1" style={r(4)} data-testid="podcast-tile"
+          aria-label={name("Podcasts", podcastLine === null ? null : podcastLine.replace(/^Listen/, "listen"))} onClick={() => play("click")}>
+          <span className="flex items-center gap-2 text-lg font-bold"><span aria-hidden="true">🎧</span>Podcasts</span>
+          {podcastLine && <span className="hint">{podcastLine}</span>}
         </Link>
       </div>
     </nav>

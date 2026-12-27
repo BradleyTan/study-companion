@@ -5,13 +5,22 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { DEFAULT_PREFS, parsePrefs, pickVoice, PREFS_KEY, speakable, type ReadAloudPrefs } from "@/lib/speech/sentences";
 
-export type Segment = { text: string; start: number; end: number; part?: string; gapBefore?: number };
+/**
+ * One sentence to say. `voiceURI`, `pitch` and `rate` override the read-aloud preferences for this
+ * sentence (the podcast's two hosts); they're read when the sentence starts, so `speech.update()`
+ * applies a voice or speed change from the next sentence.
+ */
+export type Segment = { text: string; start: number; end: number; part?: string; gapBefore?: number; voiceURI?: string; pitch?: number; rate?: number };
+/** Status texts for a reader that isn't plain read-aloud (the podcast player). */
+export type SpeechMessages = { start: string; skip: string; fail: (seg: Segment) => string };
+const READ_ALOUD_MESSAGES: SpeechMessages = { start: "Reading", skip: "Couldn't read that sentence. Skipping…", fail: () => "Read aloud stopped. Try another voice." };
 export type SpeechStatus = "idle" | "playing" | "paused" | "finished" | "stopped";
 export type SpeechState = { owner: string | null; status: SpeechStatus; index: number; total: number; message: string | null };
 
 const IDLE: SpeechState = { owner: null, status: "idle", index: 0, total: 0, message: null };
 let state: SpeechState = IDLE;
 let segments: Segment[] = [];
+let messages: SpeechMessages = READ_ALOUD_MESSAGES;
 let token = 0;
 let errorsInRow = 0;
 let gapTimer: ReturnType<typeof setTimeout> | null = null;
@@ -48,14 +57,17 @@ function speakFrom(i: number) {
     return;
   }
   set({ status: "playing", index: i });
-  const seg = segments[i];
   const go = () => {
     if (my !== token) return;
+    const seg = segments[i] ?? { text: "", start: 0, end: 0 };
     const prefs = readPrefs(); // speed or voice changes apply from the next sentence
     const u = new SpeechSynthesisUtterance(speakable(seg.text));
-    const voice = pickVoice(window.speechSynthesis.getVoices(), prefs.voiceURI, document.documentElement.lang || "en");
+    const voices = window.speechSynthesis.getVoices();
+    const voice = (seg.voiceURI ? voices.find((v) => v.voiceURI === seg.voiceURI) : undefined)
+      ?? pickVoice(voices, prefs.voiceURI, document.documentElement.lang || "en");
     if (voice) { u.voice = voice; u.lang = voice.lang; }
-    u.rate = prefs.rate;
+    u.rate = seg.rate ?? prefs.rate;
+    if (seg.pitch !== undefined) u.pitch = seg.pitch;
     u.onend = () => {
       if (my !== token) return;
       errorsInRow = 0;
@@ -67,27 +79,37 @@ function speakFrom(i: number) {
       if (errorsInRow >= 3) {
         errorsInRow = 0;
         cancelAll();
-        set({ status: "stopped", message: "Read aloud stopped. Try another voice." });
+        set({ status: "stopped", message: messages.fail(seg) });
         onFail?.();
         return;
       }
-      set({ message: "Couldn't read that sentence. Skipping…" });
+      set({ message: messages.skip });
       speakFrom(i + 1);
     };
     window.speechSynthesis.speak(u);
   };
-  if (seg.gapBefore) gapTimer = setTimeout(go, seg.gapBefore);
+  const gap = segments[i].gapBefore;
+  if (gap) gapTimer = setTimeout(go, gap);
   else go();
 }
 
 export const speech = {
   /** Starts reading `list` for `owner`, stopping anything else that was reading. */
-  start(owner: string, list: Segment[], from = 0) {
+  start(owner: string, list: Segment[], from = 0, msgs: SpeechMessages = READ_ALOUD_MESSAGES) {
     if (!speechSupported()) return;
     segments = list;
+    messages = msgs;
     errorsInRow = 0;
-    set({ owner, total: list.length, message: "Reading" });
+    set({ owner, total: list.length, message: msgs.start });
     speakFrom(from);
+  },
+  /**
+   * Swaps in new segments for the same text (a voice or speed change) without interrupting the
+   * sentence being said: the change applies from the next one. Ignored unless `owner` is reading.
+   */
+  update(owner: string, list: Segment[]) {
+    if (state.owner !== owner || list.length !== segments.length) return;
+    segments = list;
   },
   pause() {
     if (state.status !== "playing") return;
@@ -96,7 +118,7 @@ export const speech = {
   },
   resume() {
     if (state.status !== "paused") return;
-    set({ message: "Reading" });
+    set({ message: messages.start });
     speakFrom(state.index);
   },
   stop(message: string | null = null) {

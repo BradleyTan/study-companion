@@ -51,7 +51,7 @@ Then: polish pass and `docs/user-testing.md` student test kit.
 Phase 2 (started 2026-12-24, each stops for Bradley's review):
 1. Progress dashboard (`/progress`) + exam countdown with rule-based study suggestions (built; pure logic in `src/lib/progress/`)
 2. OCR: reading scanned PDFs and photos of handwritten notes (built; free Groq vision model, 10 page reads a day; pure logic in `src/lib/scan/`, AI in `src/lib/ai/scan.ts`)
-3. Podcast audio (next)
+3. Podcast audio (built; Sam and Jo talk through the student's notes with the device's own Web Speech voices, script by free Groq `openai/gpt-oss-120b`, 3 episodes a day, no audio files; pure logic in `src/lib/podcast/`, AI in `src/lib/ai/podcast.ts`)
 
 ## Team flow
 Every feature passes through **Designer → Developer → QA → Security**, in that order:

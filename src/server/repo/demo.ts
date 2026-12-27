@@ -8,7 +8,7 @@ import { cleanSkips, MAX_SLOTS, type SlotCore } from "@/lib/timetable/slots";
 import { tokenHash } from "@/lib/timetable/token";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, Note, Profile, Question, Quiz, QuizAnswer, QuizAttempt, Repo,
-  ScanPage, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  PodcastEpisode, PodcastSummary, ScanPage, Source, StudySession, Subject, TimetableSlot, WeakTopic,
 } from "./types";
 
 // In-memory store for demo mode (no Supabase configured). Kept on globalThis so it
@@ -41,6 +41,8 @@ type Store = {
   calendarLinks: Map<string, CalendarLink & { hash: string }>;
   /** Phase 2: scanned pages by source id. */
   scanPages: Map<string, Owned<ScanPage>[]>;
+  /** Phase 2: podcast episodes. */
+  podcasts: Map<string, Owned<PodcastEpisode>>;
 };
 type DemoSlot = TimetableSlot & { deletedAt: string | null; importPrev: ImportPrev | null };
 const g = globalThis as unknown as { __demoStore?: Store };
@@ -48,10 +50,10 @@ export const store: Store = (g.__demoStore ??= {
   subjects: new Map(), notes: new Map(), sources: new Map(), chunks: new Map(), files: new Map(), profiles: new Map(), uploadLog: [],
   flashcards: new Map(), reviews: new Map(), mindmaps: new Map(), aiUsage: new Map(), appUsage: new Map(), aiCache: new Map(),
   quizzes: new Map(), questions: new Map(), attempts: new Map(), answers: new Map(), weakTopics: new Map(), chat: new Map(), studySessions: new Map(),
-  slots: new Map(), calendarLinks: new Map(), scanPages: new Map(),
+  slots: new Map(), calendarLinks: new Map(), scanPages: new Map(), podcasts: new Map(),
 });
 // A store created by an older build (hot reload) may miss the Step 2 and Step 3 maps.
-for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks", "scanPages"] as const) store[k] ??= new Map() as never;
+for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks", "scanPages", "podcasts"] as const) store[k] ??= new Map() as never;
 
 const now = () => new Date().toISOString();
 /** Same cap as the database (1000 chat messages per subject). */
@@ -62,6 +64,8 @@ const DEFAULT_PROFILE: Profile = {
   soundOn: true, volume: 0.35, theme: "system", timezone: "UTC",
   timerFocusMin: 25, timerShortMin: 5, timerLongMin: 15, timerLongEvery: 4, timerAutoStart: false, focusQuiet: true, weekStart: "mon",
 };
+/** Same backstop as the database: episodes per subject, deleted ones included. */
+const PODCAST_CAP = 50;
 /** Same backstop as the database: live plus soft-deleted slots. */
 const SLOT_ROWS_CAP = 600;
 const SLOT_FIELDS = ["subjectId", "kind", "title", "location", "tz", "startDate", "startMin", "endMin", "recurrence", "repeatUntil", "skipDates"] as const;
@@ -158,6 +162,7 @@ export function demoRepo(userId: string): Repo {
       for (const [k, q] of store.quizzes) if (q.subjectId === id) dropQuiz(k);
       for (const [k, w] of store.weakTopics) if (w.subjectId === id) store.weakTopics.delete(k);
       for (const [k, m] of store.chat) if (m.subjectId === id) store.chat.delete(k);
+      for (const [k, e] of store.podcasts) if (e.subjectId === id) store.podcasts.delete(k);
       // Study time stays, as "No subject" (on delete set null in the database).
       for (const ss of store.studySessions.values()) if (ss.userId === userId && ss.subjectId === id) ss.subjectId = null;
       // Timetable slots stay too, as "No subject".
@@ -771,6 +776,45 @@ export function demoRepo(userId: string): Repo {
       for (const f of [...store.flashcards.values(), ...store.questions.values()]) if (f.chunkId && removed.has(f.chunkId)) f.chunkId = null;
     },
 
+    // ---- Phase 2: podcast audio ----
+    async listPodcasts(subjectId) {
+      return [...store.podcasts.values()]
+        .filter((e) => e.userId === userId && e.subjectId === subjectId && !e.deletedAt)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .map((e) => summaryOf(strip(e)));
+    },
+    async getPodcast(id) {
+      const e = own(store.podcasts.get(id));
+      return e ? strip(e) : null;
+    },
+    async findPodcastByHash(subjectId, inputHash) {
+      return (await repo.listPodcasts(subjectId)).find((e) => e.inputHash === inputHash) ?? null;
+    },
+    async countPodcasts(subjectId) {
+      return [...store.podcasts.values()].filter((e) => e.userId === userId && e.subjectId === subjectId).length;
+    },
+    async createPodcast(input) {
+      if (!own(store.subjects.get(input.subjectId))) throw new Error("Subject not found");
+      if ((await repo.countPodcasts(input.subjectId)) >= PODCAST_CAP) throw new Error("podcast limit reached");
+      // The database's checks on the row (shape only; the server validates first).
+      if (!input.title || input.title.length > 80 || input.lines.length < 1 || input.lines.length > 100 || input.sources.length > 5) throw new Error("podcast check failed");
+      const t = now();
+      const e: Owned<PodcastEpisode> = { ...clone(input), id: crypto.randomUUID(), userId, createdAt: t, updatedAt: t, deletedAt: null };
+      store.podcasts.set(e.id, e);
+      return strip(e);
+    },
+    async renamePodcast(id, title) {
+      const e = own(store.podcasts.get(id));
+      if (e) { e.title = title; e.updatedAt = now(); }
+    },
+    async setPodcastDeleted(id, deleted) {
+      const e = own(store.podcasts.get(id));
+      if (e) e.deletedAt = deleted ? now() : null;
+    },
+    async purgeDeletedPodcasts(subjectId, beforeIso) {
+      for (const [k, e] of store.podcasts) if (e.userId === userId && e.subjectId === subjectId && e.deletedAt && e.deletedAt < beforeIso) store.podcasts.delete(k);
+    },
+
     async getProfile() {
       return { ...DEFAULT_PROFILE, ...store.profiles.get(userId) };
     },
@@ -798,10 +842,16 @@ export function demoRepo(userId: string): Repo {
         chatMessages: [...store.chat.values()].filter((m) => m.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(strip),
         studySessions: [...store.studySessions.values()].filter((x) => x.userId === userId).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map(strip),
         timetableSlots: await repo.listSlots(),
+        podcasts: [...store.podcasts.values()].filter((e) => e.userId === userId && !e.deletedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(strip),
       };
     },
   };
   return repo;
+}
+
+function summaryOf(e: PodcastEpisode): PodcastSummary {
+  const { lines, ...rest } = e;
+  return { ...rest, lineCount: lines.length };
 }
 
 function stripSlot(x: Owned<DemoSlot>): TimetableSlot {
@@ -835,6 +885,7 @@ export function demoDeleteUser(userId: string) {
   for (const [k, q] of store.quizzes) if (q.userId === userId) dropQuiz(k);
   for (const [k, w] of store.weakTopics) if (w.userId === userId) store.weakTopics.delete(k);
   for (const [k, m] of store.chat) if (m.userId === userId) store.chat.delete(k);
+  for (const [k, e] of store.podcasts) if (e.userId === userId) store.podcasts.delete(k);
   for (const [k, x] of store.studySessions) if (x.userId === userId) store.studySessions.delete(k);
   for (const [k, x] of store.slots) if (x.userId === userId) store.slots.delete(k);
   store.calendarLinks.delete(userId);
