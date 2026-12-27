@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27 · Security update: Next.js 16.4.6
+- `next` and `eslint-config-next` 16.4.3 -> **16.4.6** (same minor, patch release), fixing the 7 moderate Next.js advisories that `npm audit` reports for 16.0.0-16.4.4 (`use cache` cross-user/root-param cache leaks, fallback-shell cache poisoning, SVG rejection bypass in image optimisation, HttpOnly cookie header exposure on Edge routes, cross-client response injection when self-hosting).
+- `npm audit fix` (in-range lockfile updates only): `semver` 7.8.6 (ReDoS, via sharp), and dev-only tools `vite` 8.4.6 (critical: dev-server RCE when exposed to the network), `cross-spawn` 7.1.2 (Windows command injection), `minimatch` 11.0.28 and `typescript-eslint` 8.77.0. `npm audit` now finds 0 vulnerabilities.
+- No code changes. Type check, lint, 821 unit tests and `next build` pass.
+
 ## 2026-12-27 · AI limits match Groq's free plan
 - Groq's free plan is now 100 requests a day per model (checked on its rate-limits page). The app's own daily stop for `openai/gpt-oss-120b` and `openai/gpt-oss-20b` is lowered from 900 to **90 requests** (tokens stay at 180,000), so students get "try tomorrow" before Groq starts refusing.
 - When Groq still refuses with its daily limit (429 with no requests left today, or a Retry-After over 2 minutes), that model is marked used up for the rest of the day: later requests skip straight to the Cloudflare fallback or "try tomorrow", and podcasts and scan reading no longer say "busy, try in a minute" all day (security finding PA-3). A short Retry-After is still "busy".
