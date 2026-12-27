@@ -27,27 +27,28 @@ export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap:
 
 /**
  * App-wide daily budget per model, kept below the free plan's limits so students get a
- * friendly "try tomorrow" instead of errors. Groq free plan: ~1,000 requests and
- * 200,000 tokens a day per model. Cloudflare Workers AI: 10,000 neurons a day.
+ * friendly "try tomorrow" instead of errors. Groq free plan (rate-limits docs, checked
+ * 2026-12-27): 100 requests and 200,000 tokens a day per model, 10 requests and 8,000 tokens a
+ * minute. Cloudflare Workers AI: 10,000 neurons a day.
  * Each model is counted on its own (`ai_app_usage` is keyed by day and model), so
  * `openai/gpt-oss-120b` (quizzes, chat, mindmaps, study notes, podcasts) has its own budget beside
  * `openai/gpt-oss-20b` (flashcards); see `appBudgetFor`.
  */
 export const APP_BUDGET: Record<"groq" | "cloudflare", { requests: number; tokens: number }> = {
-  groq: { requests: 900, tokens: 180_000 },
+  groq: { requests: 90, tokens: 180_000 },
   cloudflare: { requests: 300, tokens: 150_000 },
 };
 
 /**
  * Per-model overrides of APP_BUDGET. Groq's free plan gives gpt-oss-120b the same daily
- * allowance as gpt-oss-20b, counted separately. Note (checked 2026-12-26): Groq's docs now list the
- * free plan as 10 requests a minute and 100 requests a day per model (200,000 tokens a day), lower
- * than the ~1,000 a day these request caps assume; past 100 Groq answers 429 and the Cloudflare
- * fallback takes over. Lowering these shared caps is left to its own change (docs/PLAN.md 3k).
+ * allowance as gpt-oss-20b, counted separately: 100 requests a day each (lowered from the 900 the
+ * app assumed until 2026-12-27), so the app stops itself at 90. If Groq still refuses with its
+ * daily limit first (another app on the same key, or a count drift), the 429 marks the model used
+ * up for the day (`AiBudget.exhausted`).
  */
 export const MODEL_BUDGET: Record<string, { requests: number; tokens: number }> = {
-  "openai/gpt-oss-20b": { requests: 900, tokens: 180_000 },
-  "openai/gpt-oss-120b": { requests: 900, tokens: 180_000 },
+  "openai/gpt-oss-20b": { requests: 90, tokens: 180_000 },
+  "openai/gpt-oss-120b": { requests: 90, tokens: 180_000 },
   // Reading scans (Groq qwen/qwen3.8-27b, vision; free plan 100 requests, 200,000 tokens a day,
   // 8,000 a minute). A page is ~2,048 image tokens + ~300 of instructions + the text read back
   // (~150 to 800), so ~2,500 to 3,200 tokens: the token budget stops it at about 60 pages a day.

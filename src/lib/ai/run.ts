@@ -7,6 +7,12 @@ export type AiBudget = {
   /** Reserve one request for this model today; false when the app-wide budget is used up. */
   reserve(provider: Provider, model: string): Promise<boolean>;
   addTokens(provider: Provider, model: string, tokens: number): Promise<void>;
+  /**
+   * The provider said this model's daily allowance is spent (AiRateLimited.daily): mark the
+   * app-wide budget used up for today, so later requests skip straight to the fallback or a
+   * friendly "try tomorrow" instead of asking again and showing "busy".
+   */
+  exhausted?(provider: Provider, model: string): Promise<void>;
 };
 
 export type AiTask<T> = {
@@ -72,7 +78,7 @@ export async function runAiTask<T>(task: AiTask<T>, budget: AiBudget, opts: { si
           return await groq();
         } catch (e) {
           const wait = task.rateLimitWaitSec ?? 0;
-          if (!(e instanceof AiRateLimited) || e.retryAfterSec === null || e.retryAfterSec > wait) throw e;
+          if (!(e instanceof AiRateLimited) || e.daily || e.retryAfterSec === null || e.retryAfterSec > wait) throw e;
           await timing.sleep(Math.ceil(e.retryAfterSec * 1000));
           stopIfCancelled();
           return groq();
@@ -106,6 +112,7 @@ export async function runAiTask<T>(task: AiTask<T>, budget: AiBudget, opts: { si
         throw e;
       }
       if (!(e instanceof AiRateLimited)) allOutOfAllowance = false;
+      else if (e.daily) await budget.exhausted?.(a.provider, a.model).catch(() => {});
     }
   }
   return { ok: false, reason: allOutOfAllowance ? "allowance" : "failed" };

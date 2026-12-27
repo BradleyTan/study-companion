@@ -3,7 +3,7 @@ import { inputHash } from "./cache";
 import { fakeFlashcards, fakeMindmap } from "./fake";
 import { defuse, fitPassages, FLASHCARD_QUALITY_RULES, flashcardMessages, mindmapMessages, passagesBlock } from "./prompts";
 import { normaliseFront, numbersIn, stem } from "./text";
-import { aiMode, parseJsonReply } from "./providers";
+import { aiMode, DAILY_LIMIT_RETRY_SEC, parseJsonReply, rateLimitFrom } from "./providers";
 import { runAiTask, type AiBudget } from "./run";
 import { cardQualityIssue, GROUNDING_MIN, isGrounded, MINDMAP_MAX_NODES, mindmapGraph, normaliseFlashcards, normaliseFlashcardsWithStats, normaliseMindmap, positionsInput, resolvePassage } from "./schemas";
 import { flashcardTask, mindmapTask, toPassages } from "./tasks";
@@ -402,6 +402,44 @@ describe("runAiTask provider chain", () => {
     vi.stubEnv("GROQ_API_KEY", "gsk_test");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 429 })));
     expect(await runAiTask(flashcardTask(passages, 10), budget())).toEqual({ ok: false, reason: "allowance" });
+  });
+
+  it("marks the model used up for today when Groq refuses with its daily limit, and falls back", async () => {
+    vi.stubEnv("GROQ_API_KEY", "gsk_test");
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+    vi.stubEnv("CLOUDFLARE_AI_TOKEN", "cf");
+    const fetchSpy = vi.fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 429, headers: { "retry-after": "3600", "x-ratelimit-remaining-requests": "0" } }))
+      .mockResolvedValueOnce(reply(good));
+    vi.stubGlobal("fetch", fetchSpy);
+    const exhausted: string[] = [];
+    const b = { ...budget(), exhausted: async (p: string, m: string) => { exhausted.push(`${p}|${m}`); } };
+    // Even with a long wait allowed for per-minute limits, a daily refusal is never retried.
+    const r = await runAiTask({ ...flashcardTask(passages, 10), rateLimitWaitSec: 20 }, b);
+    expect(r.ok).toBe(true);
+    expect(exhausted).toEqual(["groq|openai/gpt-oss-20b"]);
+    expect(fetchSpy).toHaveBeenCalledTimes(2); // Groq once, then Cloudflare
+  });
+
+  it("does not mark the model used up on a per-minute limit", async () => {
+    vi.stubEnv("GROQ_API_KEY", "gsk_test");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 429, headers: { "retry-after": "12", "x-ratelimit-remaining-requests": "41" } })));
+    const exhausted: string[] = [];
+    const r = await runAiTask(flashcardTask(passages, 10), { ...budget(), exhausted: async (p, m) => { exhausted.push(`${p}|${m}`); } });
+    expect(r).toEqual({ ok: false, reason: "allowance" });
+    expect(exhausted).toEqual([]);
+  });
+
+  it("tells a daily refusal from a per-minute one", () => {
+    const h = (o: Record<string, string>) => new Headers(o);
+    expect(rateLimitFrom(429, h({ "x-ratelimit-remaining-requests": "0" })).daily).toBe(true);
+    expect(rateLimitFrom(429, h({ "retry-after": String(DAILY_LIMIT_RETRY_SEC + 1) })).daily).toBe(true);
+    expect(rateLimitFrom(429, h({ "retry-after": String(DAILY_LIMIT_RETRY_SEC) })).daily).toBe(false);
+    expect(rateLimitFrom(429, h({ "retry-after": "7", "x-ratelimit-remaining-requests": "12" })).daily).toBe(false);
+    expect(rateLimitFrom(429, h({})).daily).toBe(false);
+    // 413 is "request too big for the per-minute limit", never the daily cap.
+    expect(rateLimitFrom(413, h({ "x-ratelimit-remaining-requests": "0", "retry-after": "999" })).daily).toBe(false);
+    expect(rateLimitFrom(429, h({ "retry-after": "abc" })).retryAfterSec).toBeNull();
   });
 
   it("reports the allowance when the app-wide budget is used up, without calling anyone", async () => {
