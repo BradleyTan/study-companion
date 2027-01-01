@@ -908,6 +908,104 @@ select pg_temp.check((select count(*) from public.podcast_episodes where title =
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
 
+reset role;
+-- Long recordings (recording-notes.md 6): jobs are server-written, read-only to students, one per student.
+insert into public.recording_jobs (id, user_id, subject_id, name, day, part_count, part_secs, total_sec, total_bytes)
+  values ('5a000000-0000-0000-0000-0000000000e1', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'Lecture 5', current_date, 3, '[600, 600, 300]', 1500, 3000000);
+do $$ begin
+  insert into public.recording_jobs (user_id, subject_id, name, day, part_count, part_secs, total_sec, total_bytes)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'Second', current_date, 1, '[60]', 60, 1000);
+  raise exception 'RLS TEST FAILED: a second recording job for the same student accepted';
+exception when unique_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set total_sec = 7201 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: a recording over 2 hours accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set part_count = 4 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: part count not matching part_secs accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set parts_done = 4 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: more parts done than parts accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.recording_jobs (user_id, subject_id, name, day, part_count, part_secs, total_sec, total_bytes)
+    values ('bbbbbbbb-0000-0000-0000-000000000002', '5a000000-0000-0000-0000-000000000001', 'Not my subject', current_date, 1, '[60]', 60, 1000);
+  raise exception 'RLS TEST FAILED: a recording job on another student''s subject accepted';
+exception when foreign_key_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set source = 'url' where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: a job source other than recorded/file accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set total_bytes = 402653185 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: a job over 384 MB accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set spent_sec = -1 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: negative spent listening time accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  insert into public.upload_log (user_id, bytes, kind) values ('aaaaaaaa-0000-0000-0000-000000000001', 0, 'other');
+  raise exception 'RLS TEST FAILED: an upload_log kind other than source/recording accepted';
+exception when check_violation then null; end $$;
+select pg_temp.check((select column_default from information_schema.columns where table_schema = 'public' and table_name = 'upload_log' and column_name = 'kind') like '%source%', 'upload_log rows are source uploads unless marked');
+-- Listening time: taken atomically up to the day's cap, given back, never below 0.
+select pg_temp.check(public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date - 2, 7000, 7200), 'listening time reserved');
+select pg_temp.check(not public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date - 2, 300, 7200), 'listening time past the cap refused');
+select public.ai_audio_refund('aaaaaaaa-0000-0000-0000-000000000001', current_date - 2, 9000);
+select pg_temp.check((select audio_seconds from public.ai_usage where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'audio' and day = current_date - 2) = 0, 'listening time refund stops at 0');
+delete from public.ai_usage where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'audio' and day = current_date - 2;
+-- Security review (long recordings): a student can't wind back their own listening time, and B can't
+-- see or touch A's (RLS: ai_usage has only a read policy).
+select pg_temp.check(public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date - 3, 3600, 7200), 'listening time reserved for the RLS check');
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+update public.ai_usage set audio_seconds = 0 where kind = 'audio' and day = current_date - 3;
+delete from public.ai_usage where kind = 'audio' and day = current_date - 3;
+select pg_temp.check((select audio_seconds from public.ai_usage where kind = 'audio' and day = current_date - 3) = 3600, 'A sees own listening time');
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.ai_usage where kind = 'audio' and day = current_date - 3) = 0, 'B cannot see A listening time');
+update public.ai_usage set audio_seconds = 0 where kind = 'audio';
+reset role;
+select pg_temp.check((select audio_seconds from public.ai_usage where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'audio' and day = current_date - 3) = 3600, 'students cannot change listening time');
+delete from public.ai_usage where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'audio' and day = current_date - 3;
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.check((select count(*) from public.recording_jobs) = 1, 'A sees own recording job');
+do $$ begin
+  insert into public.recording_jobs (subject_id, name, day, part_count, part_secs, total_sec, total_bytes)
+    values ('5a000000-0000-0000-0000-000000000001', 'Forged', current_date, 1, '[60]', 60, 1000);
+  raise exception 'RLS TEST FAILED: student created a recording job';
+exception when insufficient_privilege then null; end $$;
+-- No update or delete policy: these change nothing (Stop and Continue go through the server).
+update public.recording_jobs set parts_done = 3, driver = 'forged';
+delete from public.recording_jobs;
+do $$ begin
+  perform public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date, 1, 7200);
+  raise exception 'RLS TEST FAILED: student called ai_audio_reserve';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  perform public.ai_audio_refund('aaaaaaaa-0000-0000-0000-000000000001', current_date, 1);
+  raise exception 'RLS TEST FAILED: student called ai_audio_refund';
+exception when insufficient_privilege then null; end $$;
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.recording_jobs) = 0, 'B cannot see A recording jobs');
+update public.recording_jobs set status = 'summary';
+delete from public.recording_jobs;
+do $$ begin
+  insert into public.recording_jobs (user_id, subject_id, name, day, part_count, part_secs, total_sec, total_bytes)
+    values ('aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 'sneaky', current_date, 1, '[60]', 60, 1000);
+  raise exception 'RLS TEST FAILED: B inserted a recording job for A';
+exception when insufficient_privilege then null; end $$;
+set role anon;
+select pg_temp.check((select count(*) from public.recording_jobs) = 0, 'anon cannot see recording jobs');
+reset role;
+select pg_temp.check((select count(*) from public.recording_jobs) = 1 and (select parts_done = 0 and driver is null and status = 'uploading' from public.recording_jobs where id = '5a000000-0000-0000-0000-0000000000e1'), 'A recording job unchanged by students');
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+
 -- ===== anon sees nothing
 reset request.jwt.claim.sub;
 set role anon;
@@ -935,12 +1033,28 @@ select pg_temp.check((select count(*) from public.notes) + (select count(*) from
   + (select count(*) from public.flashcards) + (select count(*) from public.card_reviews) + (select count(*) from public.mindmaps)
   + (select count(*) from public.quizzes) + (select count(*) from public.questions) + (select count(*) from public.quiz_attempts)
   + (select count(*) from public.answers) + (select count(*) from public.weak_topics) + (select count(*) from public.chat_messages)
-  + (select count(*) from public.source_pages) + (select count(*) from public.podcast_episodes) = 0, 'subject delete cascades');
+  + (select count(*) from public.source_pages) + (select count(*) from public.podcast_episodes) + (select count(*) from public.recording_jobs) = 0, 'subject delete cascades');
 -- slots stay after their subject is deleted, as "No subject"
 select pg_temp.check((select count(*) from public.timetable_slots where subject_id is null) = 3, 'slots survive subject delete as No subject');
 -- study time stays after its subject is deleted, as "No subject"
 select pg_temp.check((select count(*) from public.study_sessions where subject_id is null) = 2, 'study sessions survive subject delete as No subject');
 
+reset role;
+-- Notes from a recording: its own quota row (kind 'audio'), written by the server only.
+insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date, 'audio', 1);
+do $$ begin
+  insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date - 1, 'video', 1);
+  raise exception 'RLS TEST FAILED: unknown quota kind accepted';
+exception when check_violation then null; end $$;
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.check((select count from public.ai_usage where kind = 'audio') = 1, 'A sees own recording quota');
+do $$ begin
+  insert into public.ai_usage (kind, count) values ('audio', 0);
+  raise exception 'RLS TEST FAILED: student wrote the recording quota';
+exception when insufficient_privilege then null; end $$;
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.ai_usage where kind = 'audio') = 0, 'B cannot see A recording quota');
 reset role;
 -- deleting a user removes their profile
 delete from auth.users where id = 'aaaaaaaa-0000-0000-0000-000000000001';
@@ -949,5 +1063,6 @@ select pg_temp.check((select count(*) from public.study_sessions where user_id =
 
 select pg_temp.check((select count(*) from public.timetable_slots where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0, 'account delete removes slots');
 select pg_temp.check((select count(*) from public.calendar_links where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0, 'account delete removes the calendar link');
+select pg_temp.check((select count(*) from public.recording_jobs where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0, 'account delete removes recording jobs');
 
 select 'ALL RLS TESTS PASSED' as result;

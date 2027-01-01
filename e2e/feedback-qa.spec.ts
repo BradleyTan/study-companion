@@ -49,12 +49,13 @@ test.describe("phone, 375 px, dark mode", () => {
 
   test("Make notes: header buttons, both tabs, a message and the ready step fit with no sideways scroll", async ({ page }) => {
     await subjectWithNote(page, "Biology");
-    // Phone: the two buttons sit on one row under the "Notes" heading.
+    // Phone: the header buttons sit under the "Notes" heading (they may wrap onto two rows) and stay inside 375 px.
     const make = page.getByTestId("make-notes");
     const add = page.getByRole("button", { name: "+ New note" });
     const [mb, ab, hb] = await Promise.all([make.boundingBox(), add.boundingBox(), page.getByRole("heading", { name: "Notes", exact: true }).boundingBox()]);
-    expect(Math.abs(mb!.y - ab!.y)).toBeLessThan(4);
     expect(mb!.y).toBeGreaterThan(hb!.y);
+    expect(ab!.y).toBeGreaterThan(hb!.y);
+    expect(Math.max(mb!.x + mb!.width, ab!.x + ab!.width)).toBeLessThanOrEqual(375);
     expect(mb!.height).toBeGreaterThanOrEqual(44);
     await expectNoHorizontalScroll(page);
 
@@ -198,7 +199,7 @@ test("long file: the page-range fields show in the notes dialog; the note says w
   await page.locator("#file-input").setInputFiles(path.join(__dirname, "fixtures", "very-long-lecture.pdf"));
   await expect(page.getByText("Ready · 60 pages")).toBeVisible({ timeout: 20_000 });
   // No notes yet: the empty box offers Make notes, and the dialog opens on My notes & files (there's a file).
-  await expect(page.getByText("No notes yet. Type your first one, or let us make notes from your lecture files or a web page.")).toBeVisible();
+  await expect(page.getByText("No notes yet. Type your first one, let us make notes from your lecture files or a web page, or record a lecture.")).toBeVisible();
   await page.getByTestId("make-notes").click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog.getByRole("button", { name: "My notes & files" })).toHaveAttribute("aria-pressed", "true");

@@ -8,7 +8,8 @@ import type { Rating, SrsState, SrsStateNum } from "@/lib/srs/scheduler";
 import type { SubjectColour } from "@/lib/subjects";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatCitation, ChatFeedback, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, MindmapSources, NewTimetableSlot, Note, NoteSummary,
-  PodcastEpisode, PodcastSummary, Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, ScanPage, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  PodcastEpisode, PodcastSummary, Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, RecordingJob, RecordingJobPatch, Repo, ScanPage, SlotPatch, Source, StudySession, Subject,
+  TimetableSlot, WeakTopic,
 } from "./types";
 import type { PodcastLength, PodcastLine, PodcastSource } from "@/lib/podcast/script";
 import type { Rotation } from "@/lib/scan/image";
@@ -345,6 +346,40 @@ export async function supabaseCalendarFeed(admin: SupabaseClient, hash: string):
   };
 }
 
+const toRecordingJob = (r: Row): RecordingJob => ({
+  id: r.id as string,
+  subjectId: r.subject_id as string,
+  noteId: (r.note_id as string | null) ?? null,
+  name: r.name as string,
+  day: r.day as string,
+  partCount: r.part_count as number,
+  partSecs: ((r.part_secs as unknown[] | null) ?? []).map(Number),
+  totalSec: r.total_sec as number,
+  totalBytes: Number(r.total_bytes),
+  source: r.source === "file" ? "file" : "recorded",
+  fileName: (r.file_name as string | null) ?? null,
+  fileSize: r.file_size === null || r.file_size === undefined ? null : Number(r.file_size),
+  partsUploaded: r.parts_uploaded as number,
+  partsDone: r.parts_done as number,
+  partTries: r.part_tries as number,
+  heardSec: r.heard_sec as number,
+  spentSec: (r.spent_sec as number | undefined) ?? 0,
+  status: r.status as RecordingJob["status"],
+  driver: (r.driver as string | null) ?? null,
+  drivenAt: (r.driven_at as string | null) ?? null,
+  partLockUntil: (r.part_lock_until as string | null) ?? null,
+  waitUntil: (r.wait_until as string | null) ?? null,
+  waitReason: (r.wait_reason as RecordingJob["waitReason"]) ?? null,
+  windowText: (r.window_text as string | null) ?? "",
+  summaries: ((r.summaries as unknown[] | null) ?? []).filter((x): x is string => typeof x === "string"),
+  touchedAt: r.touched_at as string,
+  createdAt: r.created_at as string,
+});
+const RECORDING_JOB_COLUMNS: Record<keyof RecordingJobPatch, string> = {
+  noteId: "note_id", partsUploaded: "parts_uploaded", partsDone: "parts_done", partTries: "part_tries", heardSec: "heard_sec", spentSec: "spent_sec", status: "status", driver: "driver",
+  drivenAt: "driven_at", partLockUntil: "part_lock_until", waitUntil: "wait_until", waitReason: "wait_reason", windowText: "window_text", summaries: "summaries", touchedAt: "touched_at",
+};
+
 const CHUNK_COLS = "id, subject_id, note_id, source_id, ordinal, page, text, content_hash";
 /** Most rows a timestamp list reads (50 pages of 1000): plenty for a 400-day streak. */
 const TIMES_MAX_PAGES = 50;
@@ -535,7 +570,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async uploadStats(sinceIso) {
       const [log, sources] = await Promise.all([
-        db.from("upload_log").select("id", { count: "exact", head: true }).gte("created_at", sinceIso),
+        db.from("upload_log").select("id", { count: "exact", head: true }).eq("kind", "source").gte("created_at", sinceIso),
         db.from("sources").select("id, kind, size_bytes"),
       ]);
       fail(log.error, "uploadStats");
@@ -560,6 +595,12 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async recordUpload(bytes) {
       fail((await admin().from("upload_log").insert({ user_id: userId, bytes })).error, "recordUpload");
+    },
+    async logRecordingTarget(sinceIso) {
+      fail((await admin().from("upload_log").insert({ user_id: userId, bytes: 0, kind: "recording" })).error, "logRecordingTarget");
+      const { count, error } = await admin().from("upload_log").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("kind", "recording").gte("created_at", sinceIso);
+      fail(error, "logRecordingTarget");
+      return count ?? 0;
     },
     async listChunks(filter) {
       const out: ChunkRow[] = [];
@@ -1227,6 +1268,81 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async purgeDeletedPodcasts(subjectId, beforeIso) {
       fail((await admin().from("podcast_episodes").delete().eq("subject_id", subjectId).eq("user_id", userId).lt("deleted_at", beforeIso)).error, "purgeDeletedPodcasts");
+    },
+
+    // ---- Phase 2: long recordings ----
+    // Students read their own job (RLS); every write uses the secret key pinned to them.
+    async getRecordingJob() {
+      const { data, error } = await db.from("recording_jobs").select("*").eq("user_id", userId).maybeSingle();
+      fail(error, "getRecordingJob");
+      return data ? toRecordingJob(data) : null;
+    },
+    async createRecordingJob(input) {
+      const { data, error } = await admin().from("recording_jobs").insert({
+        user_id: userId, subject_id: input.subjectId, name: input.name, day: input.day, part_count: input.partSecs.length, part_secs: input.partSecs,
+        total_sec: input.totalSec, total_bytes: input.totalBytes, source: input.source, file_name: input.fileName, file_size: input.fileSize,
+      }).select("*").single();
+      if (error?.message.includes("recording_jobs_one_per_user")) throw new Error("recording job exists");
+      fail(error, "createRecordingJob");
+      return toRecordingJob(data);
+    },
+    async updateRecordingJob(id, patch, expect) {
+      const row: Row = {};
+      for (const [k, v] of Object.entries(patch)) row[RECORDING_JOB_COLUMNS[k as keyof RecordingJobPatch]] = v;
+      let q = admin().from("recording_jobs").update(row).eq("id", id).eq("user_id", userId);
+      if (expect?.partsDone !== undefined) q = q.eq("parts_done", expect.partsDone);
+      if (expect?.partsUploaded !== undefined) q = q.eq("parts_uploaded", expect.partsUploaded);
+      if (expect?.status !== undefined) q = q.eq("status", expect.status);
+      if (expect?.partTries !== undefined) q = q.eq("part_tries", expect.partTries);
+      if (expect?.spentSec !== undefined) q = q.eq("spent_sec", expect.spentSec);
+      const { data, error } = await q.select("id");
+      fail(error, "updateRecordingJob");
+      return (data ?? []).length === 1;
+    },
+    async claimRecordingJob(id, driver, staleBeforeIso, previous) {
+      // One atomic UPDATE: free, already this tab's (or this tab's before a reload), or gone quiet.
+      // driver and previous are checked UUIDs; the time is quoted.
+      const mine = previous ? `driver.eq.${driver},driver.eq.${previous}` : `driver.eq.${driver}`;
+      const { data, error } = await admin()
+        .from("recording_jobs")
+        .update({ driver, driven_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .or(`driver.is.null,${mine},driven_at.lt."${staleBeforeIso}"`)
+        .select("id");
+      fail(error, "claimRecordingJob");
+      return (data ?? []).length === 1;
+    },
+    async lockRecordingPart(id, partsDone, untilIso, nowIso) {
+      const { data, error } = await admin()
+        .from("recording_jobs")
+        .update({ part_lock_until: untilIso })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .eq("parts_done", partsDone)
+        .or(`part_lock_until.is.null,part_lock_until.lt."${nowIso}"`)
+        .select("id");
+      fail(error, "lockRecordingPart");
+      return (data ?? []).length === 1;
+    },
+    async deleteRecordingJob(id) {
+      // DELETE … RETURNING: only the call that removed the row gets it back.
+      const { data, error } = await admin().from("recording_jobs").delete().eq("id", id).eq("user_id", userId).select("id");
+      fail(error, "deleteRecordingJob");
+      return (data ?? []).length === 1;
+    },
+    async reserveAudioSeconds(day, seconds, max) {
+      const { data, error } = await admin().rpc("ai_audio_reserve", { p_user_id: userId, p_day: day, p_seconds: Math.ceil(seconds), p_max: max });
+      fail(error, "reserveAudioSeconds");
+      return data === true;
+    },
+    async refundAudioSeconds(day, seconds) {
+      fail((await admin().rpc("ai_audio_refund", { p_user_id: userId, p_day: day, p_seconds: Math.ceil(seconds) })).error, "refundAudioSeconds");
+    },
+    async audioSecondsUsed(day) {
+      const { data, error } = await db.from("ai_usage").select("audio_seconds").eq("user_id", userId).eq("day", day).eq("kind", "audio").maybeSingle();
+      fail(error, "audioSecondsUsed");
+      return (data?.audio_seconds as number | undefined) ?? 0;
     },
 
     async getProfile(): Promise<Profile> {

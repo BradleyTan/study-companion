@@ -340,6 +340,58 @@ export type NewPodcastEpisode = Omit<PodcastEpisode, "id" | "createdAt" | "updat
 /** What the shelf lists (no script). */
 export type PodcastSummary = Omit<PodcastEpisode, "lines"> & { lineCount: number };
 
+// ---- Phase 2: long recordings (recording-notes.md section 6) ------------------------------------
+
+export type RecordingJobStatus = "uploading" | "running" | "summary";
+/** A long recording being written out part by part. Exists only while it runs (deleted when done or stopped). */
+export type RecordingJob = {
+  id: string;
+  subjectId: string;
+  /** The note that fills in; null until the last part is uploaded. */
+  noteId: string | null;
+  name: string;
+  /** The student's local day it started ("YYYY-MM-DD"): its go and listening time count then. */
+  day: string;
+  partCount: number;
+  /** Each part's length as the browser cut it (seconds; a hint, every part is measured). */
+  partSecs: number[];
+  totalSec: number;
+  totalBytes: number;
+  /** "recorded": made in StudyNest, every part uploaded before writing out; "file": parts uploaded just in time (at most 2 waiting). */
+  source: "recorded" | "file";
+  /** An uploaded file's name and size (to check it's the same file when Continue asks for it again). */
+  fileName: string | null;
+  fileSize: number | null;
+  partsUploaded: number;
+  partsDone: number;
+  /** Failed tries at the current part (busy waits don't count). */
+  partTries: number;
+  /** Seconds the server measured and wrote out so far. */
+  heardSec: number;
+  /**
+   * Seconds of audio sent to the speech model so far, every request counted (also ones cancelled or
+   * stopped mid-way): what the student pays for (security review LR-S1).
+   */
+  spentSec: number;
+  status: RecordingJobStatus;
+  /** The tab writing it out and when it last asked for a part (one tab at a time). */
+  driver: string | null;
+  drivenAt: string | null;
+  /** A request is writing out the current part until then. */
+  partLockUntil: string | null;
+  waitUntil: string | null;
+  waitReason: "busy" | "allowance" | null;
+  /** The transcript of the ~20 minutes not yet summed up. */
+  windowText: string;
+  /** Short summaries of each ~20 minutes so far (grounded sentences). */
+  summaries: string[];
+  touchedAt: string;
+  createdAt: string;
+};
+export type NewRecordingJob = Pick<RecordingJob, "subjectId" | "name" | "day" | "partSecs" | "totalSec" | "totalBytes" | "source" | "fileName" | "fileSize">;
+export type RecordingJobPatch = Partial<Pick<RecordingJob,
+  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "spentSec" | "status" | "driver" | "drivenAt" | "partLockUntil" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
+
 export type ExportBundle = {
   exportedAt: string;
   profile: Profile;
@@ -397,6 +449,11 @@ export interface Repo {
   /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now (files and page pictures; at least the bytes really in the student's Storage folder). */
   uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number; rowBytes: number; storedBytes: number }>;
   recordUpload(bytes: number): Promise<void>;
+  /**
+   * Logs one upload target for a long-recording part (security review LR-S3) and returns how many
+   * the student has been handed since `sinceIso`, this one included. Server-written, append-only.
+   */
+  logRecordingTarget(sinceIso: string): Promise<number>;
 
   /** Passages, in reading order. */
   listChunks(filter: { noteId: string } | { sourceId: string } | { subjectId: string }): Promise<ChunkRow[]>;
@@ -585,6 +642,30 @@ export interface Repo {
   setPodcastDeleted(id: string, deleted: boolean): Promise<void>;
   /** Removes episodes deleted before this instant (their Undo has long expired). */
   purgeDeletedPodcasts(subjectId: string, beforeIso: string): Promise<void>;
+
+  // ---- Phase 2: long recordings ----
+  /** The student's one long recording in progress, if any. */
+  getRecordingJob(): Promise<RecordingJob | null>;
+  /** Starts a job; throws "recording job exists" when the student already has one. */
+  createRecordingJob(input: NewRecordingJob): Promise<RecordingJob>;
+  /**
+   * Changes a job. With `expect`, only when those fields still have those values (so two requests
+   * can't both write out the same part); false when nothing changed.
+   */
+  updateRecordingJob(id: string, patch: RecordingJobPatch, expect?: Partial<Pick<RecordingJob, "partsDone" | "partsUploaded" | "partTries" | "spentSec" | "status">>): Promise<boolean>;
+  /**
+   * Takes the job for this tab when no tab holds it, this tab does, this tab held it before a reload
+   * (`previous`), or the holder went quiet before `staleBeforeIso`.
+   */
+  claimRecordingJob(id: string, driver: string, staleBeforeIso: string, previous?: string): Promise<boolean>;
+  /** Locks part `partsDone` for one request until `untilIso` (atomic); false when another request holds it. */
+  lockRecordingPart(id: string, partsDone: number, untilIso: string, nowIso: string): Promise<boolean>;
+  /** Deletes the job; true only for the one call that actually deleted it (so settling and refunds happen once). */
+  deleteRecordingJob(id: string): Promise<boolean>;
+  /** Takes `seconds` of the day's listening time if they fit under `max`; false when they don't. */
+  reserveAudioSeconds(day: string, seconds: number, max: number): Promise<boolean>;
+  refundAudioSeconds(day: string, seconds: number): Promise<void>;
+  audioSecondsUsed(day: string): Promise<number>;
 
   getProfile(): Promise<Profile>;
   updateProfile(patch: SettingsUpdate): Promise<void>;

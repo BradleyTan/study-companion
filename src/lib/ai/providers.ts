@@ -9,7 +9,7 @@ export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Mindmaps moved to 120b with study notes (2026-10-28): both must copy details accurately.
 // Reading scans (scan-reading.md): Qwen 3.8 27B, a vision model (preview on Groq). One page per request.
 // Podcasts (podcast.md) share gpt-oss-120b, so they count against the same app-wide budget (keyed by model).
-export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b", scan: "qwen/qwen3.8-27b", podcast: "openai/gpt-oss-120b" } as const;
+export const GROQ_MODELS = { flashcards: "openai/gpt-oss-20b", mindmap: "openai/gpt-oss-120b", quiz: "openai/gpt-oss-120b", chat: "openai/gpt-oss-120b", notes: "openai/gpt-oss-120b", scan: "qwen/qwen3.8-27b", podcast: "openai/gpt-oss-120b", audio: "whisper-large-v3" } as const;
 export const CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 /**
  * Reading scans' fallback: the same Qwen 3.8 27B on Workers AI (vision, zero data retention;
@@ -17,6 +17,15 @@ export const CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
  * the Groq one, so a page reads the same whichever provider answers. See docs/PLAN.md 3j.
  */
 export const CLOUDFLARE_SCAN_MODEL = "@cf/qwen/qwen3.8-27b";
+
+/**
+ * Notes from a recording (recording-notes.md): Groq's free Whisper models, tried in this order.
+ * Each has its own free allowance (about 2 hours of audio a day), so the turbo model doubles the
+ * day's listening time. No Cloudflare fallback for audio: Workers AI speech costs neurons the text
+ * features' fallback needs.
+ */
+export const GROQ_AUDIO_MODELS = ["whisper-large-v3", "whisper-large-v3-turbo"] as const;
+export const GROQ_TRANSCRIBE_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** The Cloudflare fallback model a kind of generation uses. */
 export function cloudflareModelFor(kind: keyof typeof GROQ_MODELS): string {

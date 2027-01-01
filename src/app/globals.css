@@ -139,6 +139,15 @@ h1, h2, h3 { text-wrap: balance; }
 .chip-bad { background: var(--danger); color: var(--on-colour); }
 .chip-busy { background: var(--highlight); color: var(--on-colour); animation: pulse 1.2s ease-in-out infinite; }
 .on-colour { color: var(--on-colour); }
+/* Recording dot (recording-notes.md 3.2); still under reduced motion. */
+.rec-pulse { animation: pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rec-pulse { animation: none; } }
+:root[data-focus-mode] .rec-pulse { animation: none; }
+/* A long recording's note: new paragraphs fade in (recording-notes.md 6.6, 6.11). */
+.para-in { animation: para-in 200ms ease-out; }
+@keyframes para-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .para-in { animation: none; } }
+:root[data-focus-mode] .para-in { animation: none; }
 
 /* ---- motion ---- */
 @keyframes pop { from { transform: scale(0.6) rotate(var(--r, 0deg)); opacity: 0; } }
@@ -201,6 +210,9 @@ mark, .mark { background: var(--mark); color: var(--on-colour); border-radius: 2
 /* progress bar (flashcard series): 8 px track, ink border, subject-colour fill */
 .progress-track { box-sizing: content-box; height: 8px; background: var(--grid); border: 2px solid var(--ink); border-radius: 999px; overflow: hidden; }
 .progress-fill { height: 100%; background: var(--subject); border-radius: 999px; transition: width 400ms ease-out; }
+/* Bars jump under reduced motion and in focus mode (6.11). */
+@media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } }
+:root[data-focus-mode] .progress-fill { transition: none; }
 
 /* segmented radio (card count, Map | Outline) */
 .seg { display: inline-flex; border: 2.5px solid var(--ink); border-radius: 8px; overflow: hidden; background: var(--card); }

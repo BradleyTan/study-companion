@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { NewNoteButton } from "@/components/new-note-button";
 import { MakeNotesButton, MakeNotesHost } from "@/components/notes/make-notes-dialog";
 import { NoteRow } from "@/components/note-row";
+import { JobStrip } from "@/components/recording/job-strip";
+import { RecordingButton, RecordingHost } from "@/components/recording/recording-dialog";
 import { WeakStrip } from "@/components/quiz/weak-strip";
 import { StudyTools } from "@/components/study-tools";
 import { StartHere } from "@/components/start-here";
@@ -18,7 +20,8 @@ import { subjectDue } from "@/server/cards";
 import { podcastCount } from "@/server/podcast";
 import { subjectQuizSummary } from "@/server/quiz";
 import { todayKeyFor } from "@/server/progress";
-import { getRepo } from "@/server/session";
+import { currentJobView } from "@/server/recording-job";
+import { getRepo, requireUser } from "@/server/session";
 import { nextForSubject } from "@/server/timetable";
 import { nowMs } from "@/lib/time";
 
@@ -36,7 +39,8 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
   const subject = await repo.getSubject(id);
   if (!subject) notFound();
   const todayKey = todayKeyFor((await repo.getProfile().catch(() => null))?.timezone ?? "UTC", nowMs());
-  const [notes, sources, due, mindmap, quiz, chat, next, podcasts] = await Promise.all([
+  const user = await requireUser();
+  const [notes, sources, due, mindmap, quiz, chat, next, podcasts, job] = await Promise.all([
     repo.listNotes(id),
     repo.listSources(id),
     // Counts that fail to load just leave the tile without its sub-line.
@@ -49,7 +53,10 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
       .then(([slots, p]) => nextForSubject(slots, subject, nowMs(), p.timezone, p.weekStart))
       .catch(() => undefined),
     podcastCount(repo, id).catch(() => null),
+    currentJobView(repo, user),
   ]);
+  // A long recording being written out: its note goes first, as the job strip (recording-notes.md 6.7).
+  const jobNote = job && job.subjectId === id ? notes.find((n) => n.id === job.noteId) : undefined;
 
   // Scanned PDFs and photo sets: pages read so far, and today's page reads (scan-reading.md 2).
   const scanIds = sources.filter(isScanSource).map((s) => s.id);
@@ -73,28 +80,33 @@ export default async function SubjectPage({ params }: PageProps<"/subjects/[id]"
         <section aria-labelledby="notes-h" className="flex min-w-0 flex-col gap-4">
           {/* One dialog for both buttons, so it survives the first note replacing the empty box. */}
           <MakeNotesHost subjectId={id} subjectName={subject.name}>
+          <RecordingHost subjectId={id} subjectName={subject.name} supabase={supabaseConfig()}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="notes-h" className="text-2xl font-bold">Notes</h2>
             {notes.length > 0 && (
               <div className="flex flex-wrap items-start gap-2">
                 <MakeNotesButton subjectId={id} subjectName={subject.name} />
+                <RecordingButton />
                 <NewNoteButton subjectId={id} />
               </div>
             )}
           </div>
           {notes.length === 0 ? (
             <div className="flex flex-col items-start gap-3 rounded-lg border-[2.5px] border-dashed border-ink bg-card/70 p-5">
-              <p>No notes yet. Type your first one, or let us make notes from your lecture files or a web page.</p>
+              <p>No notes yet. Type your first one, let us make notes from your lecture files or a web page, or record a lecture.</p>
               <div className="flex flex-wrap items-start gap-2">
                 <NewNoteButton subjectId={id} label="Write a note" />
                 <MakeNotesButton subjectId={id} subjectName={subject.name} />
+                <RecordingButton />
               </div>
             </div>
           ) : (
             <ul className="flex flex-col gap-3" role="list">
-              {notes.map((n) => <NoteRow key={n.id} note={n} subjectId={id} subjectName={subject.name} />)}
+              {jobNote && job && <JobStrip key={jobNote.id} note={jobNote} subjectId={id} subjectName={subject.name} initialJob={job} />}
+              {notes.filter((n) => n !== jobNote).map((n) => <NoteRow key={n.id} note={n} subjectId={id} subjectName={subject.name} />)}
             </ul>
           )}
+          </RecordingHost>
           </MakeNotesHost>
         </section>
         <section aria-labelledby="files-h" className="flex min-w-0 flex-col gap-4">

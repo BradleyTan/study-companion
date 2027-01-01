@@ -1,6 +1,6 @@
 // Free-plan AI limits. docs/PLAN.md sections 3b and 4.
 
-export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan" | "podcast";
+export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan" | "podcast" | "audio";
 
 /**
  * Reading scans and handwritten notes (scan-reading.md section 1): page reads per student per
@@ -16,14 +16,78 @@ export const SCAN_PAGE_READS = 10;
  */
 export const PODCAST_EPISODES = 3;
 
+/**
+ * Notes from a recording (recording-notes.md section 1): recordings per student per local day.
+ * Groq's free speech models allow about 2 hours of audio a day and 30 minutes an hour for the
+ * whole app, so one student's 3 recordings of up to 10 minutes is about a quarter of a model's day.
+ */
+export const RECORDINGS_PER_DAY = 3;
+/** Longest recording (seconds): in-app recording stops here; longer files are refused. */
+export const RECORDING_MAX_SEC = 600;
+/** Biggest audio file: Groq's free-plan limit for one transcription request. */
+export const RECORDING_MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * Long recordings (recording-notes.md section 6, Bradley 2027-01-01: "Up to 2 hours on Groq, in
+ * parts"). Longer than RECORDING_MAX_SEC or bigger than RECORDING_MAX_BYTES goes in parts, cut in
+ * the browser; each part is written out on its own.
+ */
+export const RECORDING_LONG_MAX_SEC = 2 * 3600;
+/** Audio seconds per student per local day, short and long recordings together (6.9). */
+export const AUDIO_SECONDS_PER_DAY = 2 * 3600;
+/** A part is up to 10 minutes... */
+export const PART_MAX_SEC = 600;
+/** How far over 10 minutes a part may run: an in-app part is cut by a timer, and a background tab's timers can run up to a minute late. */
+export const PART_SLACK_SEC = 75;
+/** ...and under 24 MB (Groq's file limit is 25 MB; a little room for headers). */
+export const PART_MAX_BYTES = 24 * 1024 * 1024 - 64 * 1024;
+/** Most parts in one recording (12 ten-minute parts; a big WAV's parts are shorter). */
+export const JOB_MAX_PARTS = 16;
+/**
+ * Most bytes a recording made in StudyNest may have in Storage at once: all its parts are uploaded
+ * before writing out starts (2 hours at 32 kbps is about 29 MB). Uploaded files never park whole:
+ * their parts go up just in time, at most FILE_PARTS_WAITING at once (under 48 MB). Supabase's free
+ * plan has 1 GB of Storage for everyone (QA LR-11).
+ */
+export const JOB_MAX_BYTES = 64 * 1024 * 1024;
+/** An uploaded file's parts waiting in Storage at once: the one being written out and the next. */
+export const FILE_PARTS_WAITING = 2;
+/** A part file older than this is deleted by the daily clean-up, whatever its job is doing (privacy page). */
+export const RECORDING_PART_MAX_AGE_MS = 24 * 3600_000;
+/**
+ * Upload targets for long-recording parts a student may be handed in 24 hours, across all jobs
+ * (security review LR-S3): one job's 16 parts with room for retries and a file chosen again.
+ * A signed target lasts 2 hours and can't be taken back, so Cancel and start again can't collect more.
+ */
+export const RECORDING_TARGETS_PER_DAY = 24;
+/** How much bigger than claimed a recording's parts may be in Storage before the job is stopped (LR-S3). */
+export const PART_BYTES_SLACK = 64 * 1024;
+/**
+ * A written-out part is overwritten with an empty placeholder rather than deleted, so a signed
+ * upload target (valid 2 hours) can't put it back (LR-S3). The daily clean-up removes placeholders
+ * older than this.
+ */
+export const RECORDING_PLACEHOLDER_MS = 2 * 3600_000 + 5 * 60_000;
+/** Parts per ~20-minute summary (gpt-oss-20b), before the final summary (gpt-oss-120b). */
+export const SUMMARY_WINDOW_PARTS = 2;
+/** A long recording nobody has driven or continued for this long is stopped (6.8). */
+export const RECORDING_JOB_STALE_MS = 24 * 3600_000;
+/** A tab that hasn't asked for a part for this long no longer holds the job (6.1 one-tab rule). */
+export const RECORDING_DRIVER_STALE_MS = 90_000;
+/** Tries per part before it becomes "(we couldn't write out this part)" (6.6). */
+export const PART_TRIES = 3;
+/** Transcript characters the summary request reads (like study notes); more is sampled evenly. */
+export const SUMMARY_MAX_CHARS = 10_000;
+
 /** Successful, non-cached generations per student per local day. */
-export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS, podcast: PODCAST_EPISODES };
+export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS, podcast: PODCAST_EPISODES, audio: RECORDINGS_PER_DAY };
 
 /**
  * Tries per student per local day, failed ones included. A failed generation gives the go
- * back, but it still used the shared allowance, so retries can't be endless.
+ * back, but it still used the shared allowance, so retries can't be endless. Recordings get only
+ * 2 spare tries (security review RN-5): a try can spend up to 10 minutes of the app's shared
+ * listening time, so 5 × 600 s is at most 45% of one Whisper model's day.
  */
-export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3 };
+export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3, audio: RECORDINGS_PER_DAY + 2 };
 
 /**
  * App-wide daily budget per model, kept below the free plan's limits so students get a
@@ -57,6 +121,12 @@ export const MODEL_BUDGET: Record<string, { requests: number; tokens: number }> 
   // ($0.45/M input, $3.20/M output tokens), so a small cap keeps most of the shared 10,000-neuron
   // free day for the text features' fallback: 12 pages is about a third of it.
   "@cf/qwen/qwen3.8-27b": { requests: 12, tokens: 40_000 },
+  // Notes from a recording (recording-notes.md): Groq's speech models count AUDIO SECONDS, not
+  // tokens, so for these two rows "tokens" holds seconds. Free plan per model: 100 requests and
+  // 7,200 audio seconds a day, 1,800 an hour. The app stops at 6,600 seconds, leaving room for one
+  // more full recording (a request is let in while any budget is left, then settled at its real length).
+  "whisper-large-v3": { requests: 90, tokens: 6_600 },
+  "whisper-large-v3-turbo": { requests: 90, tokens: 6_600 },
 };
 
 /** The app-wide daily budget for one model of a provider (a model's own row wins). */

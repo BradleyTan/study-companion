@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { settingsUpdate } from "@/lib/validation";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/supabase/server";
 import { demoDeleteUser } from "../repo/demo";
-import { removeFiles, removeSourceFolder } from "../files";
+import { removeFiles, removeSourceFolder, removeAllRecordings } from "../files";
 import { DEMO_COOKIE, getRepo, requireUser } from "../session";
 import { firstIssue, type ActionResult } from "./result";
 
@@ -39,6 +39,8 @@ export async function deleteAccount(confirmText: string): Promise<ActionResult> 
   }
   await removeFiles(user, paths);
   for (const id of sourceIds) await removeSourceFolder(user, id);
+  // Recording audio waiting to be written out, and placeholders (security review LR-S4).
+  await removeAllRecordings(user);
   const admin = createSupabaseAdminClient();
   const { error } = await admin.auth.admin.deleteUser(user.id);
   if (error) return { ok: false, error: "We couldn't delete your account. Please try again." };
