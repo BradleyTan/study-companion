@@ -8,7 +8,7 @@ import { cleanSkips, MAX_SLOTS, type SlotCore } from "@/lib/timetable/slots";
 import { tokenHash } from "@/lib/timetable/token";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, Note, Profile, Question, Quiz, QuizAnswer, QuizAttempt, Repo,
-  PodcastEpisode, PodcastSummary, ScanPage, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  PodcastEpisode, PodcastSummary, RecordingJob, ScanPage, Source, StudySession, Subject, TimetableSlot, WeakTopic,
 } from "./types";
 
 // In-memory store for demo mode (no Supabase configured). Kept on globalThis so it
@@ -43,6 +43,10 @@ type Store = {
   scanPages: Map<string, Owned<ScanPage>[]>;
   /** Phase 2: podcast episodes. */
   podcasts: Map<string, Owned<PodcastEpisode>>;
+  /** Phase 2: long recordings in progress, by user id (one each). */
+  recordingJobs: Map<string, Owned<RecordingJob>>;
+  /** Phase 2: listening seconds per user|day. */
+  audioSeconds: Map<string, number>;
 };
 type DemoSlot = TimetableSlot & { deletedAt: string | null; importPrev: ImportPrev | null };
 const g = globalThis as unknown as { __demoStore?: Store };
@@ -50,10 +54,10 @@ export const store: Store = (g.__demoStore ??= {
   subjects: new Map(), notes: new Map(), sources: new Map(), chunks: new Map(), files: new Map(), profiles: new Map(), uploadLog: [],
   flashcards: new Map(), reviews: new Map(), mindmaps: new Map(), aiUsage: new Map(), appUsage: new Map(), aiCache: new Map(),
   quizzes: new Map(), questions: new Map(), attempts: new Map(), answers: new Map(), weakTopics: new Map(), chat: new Map(), studySessions: new Map(),
-  slots: new Map(), calendarLinks: new Map(), scanPages: new Map(), podcasts: new Map(),
+  slots: new Map(), calendarLinks: new Map(), scanPages: new Map(), podcasts: new Map(), recordingJobs: new Map(), audioSeconds: new Map(),
 });
 // A store created by an older build (hot reload) may miss the Step 2 and Step 3 maps.
-for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks", "scanPages", "podcasts"] as const) store[k] ??= new Map() as never;
+for (const k of ["flashcards", "reviews", "mindmaps", "aiUsage", "appUsage", "aiCache", "quizzes", "questions", "attempts", "answers", "weakTopics", "chat", "studySessions", "slots", "calendarLinks", "scanPages", "podcasts", "recordingJobs", "audioSeconds"] as const) store[k] ??= new Map() as never;
 
 const now = () => new Date().toISOString();
 /** Same cap as the database (1000 chat messages per subject). */
@@ -163,6 +167,7 @@ export function demoRepo(userId: string): Repo {
       for (const [k, w] of store.weakTopics) if (w.subjectId === id) store.weakTopics.delete(k);
       for (const [k, m] of store.chat) if (m.subjectId === id) store.chat.delete(k);
       for (const [k, e] of store.podcasts) if (e.subjectId === id) store.podcasts.delete(k);
+      for (const [k, j] of store.recordingJobs) if (j.subjectId === id) store.recordingJobs.delete(k);
       // Study time stays, as "No subject" (on delete set null in the database).
       for (const ss of store.studySessions.values()) if (ss.userId === userId && ss.subjectId === id) ss.subjectId = null;
       // Timetable slots stay too, as "No subject".
@@ -813,6 +818,59 @@ export function demoRepo(userId: string): Repo {
     },
     async purgeDeletedPodcasts(subjectId, beforeIso) {
       for (const [k, e] of store.podcasts) if (e.userId === userId && e.subjectId === subjectId && e.deletedAt && e.deletedAt < beforeIso) store.podcasts.delete(k);
+    },
+
+    // ---- Phase 2: long recordings ----
+    async getRecordingJob() {
+      const j = own(store.recordingJobs.get(userId));
+      return j ? strip(j) : null;
+    },
+    async createRecordingJob(input) {
+      if (!own(store.subjects.get(input.subjectId))) throw new Error("Subject not found");
+      if (store.recordingJobs.has(userId)) throw new Error("recording job exists");
+      // The database's checks on the row (shape only; the server validates first).
+      if (input.partSecs.length < 1 || input.partSecs.length > 16 || input.totalSec < 1 || input.totalSec > 7200 || input.name.length < 1 || input.name.length > 80) throw new Error("recording job check failed");
+      const t = now();
+      const job: Owned<RecordingJob> = {
+        ...clone(input), userId, id: crypto.randomUUID(), noteId: null, partCount: input.partSecs.length, partsUploaded: 0, partsDone: 0, partTries: 0, heardSec: 0,
+        status: "uploading", driver: null, drivenAt: null, waitUntil: null, waitReason: null, windowText: "", summaries: [], touchedAt: t, createdAt: t,
+      };
+      store.recordingJobs.set(userId, job);
+      return strip(job);
+    },
+    async updateRecordingJob(id, patch, expect) {
+      const j = own(store.recordingJobs.get(userId));
+      if (!j || j.id !== id) return false;
+      if (expect && Object.entries(expect).some(([k, v]) => j[k as keyof RecordingJob] !== v)) return false;
+      const next = { ...j, ...clone(patch) };
+      if (next.partsDone > next.partCount || next.partsUploaded > next.partCount || next.heardSec > 8000) throw new Error("recording job check failed");
+      store.recordingJobs.set(userId, next);
+      return true;
+    },
+    async claimRecordingJob(id, driver, staleBeforeIso) {
+      const j = own(store.recordingJobs.get(userId));
+      if (!j || j.id !== id) return false;
+      if (j.driver && j.driver !== driver && j.drivenAt && j.drivenAt >= staleBeforeIso) return false;
+      Object.assign(j, { driver, drivenAt: now() });
+      return true;
+    },
+    async deleteRecordingJob(id) {
+      const j = own(store.recordingJobs.get(userId));
+      if (j && j.id === id) store.recordingJobs.delete(userId);
+    },
+    async reserveAudioSeconds(day, seconds, max) {
+      const key = `${userId}|${day}`;
+      const used = store.audioSeconds.get(key) ?? 0;
+      if (seconds < 0 || used + seconds > max) return false;
+      store.audioSeconds.set(key, used + seconds);
+      return true;
+    },
+    async refundAudioSeconds(day, seconds) {
+      const key = `${userId}|${day}`;
+      store.audioSeconds.set(key, Math.max(0, (store.audioSeconds.get(key) ?? 0) - Math.max(0, seconds)));
+    },
+    async audioSecondsUsed(day) {
+      return store.audioSeconds.get(`${userId}|${day}`) ?? 0;
     },
 
     async getProfile() {

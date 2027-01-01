@@ -340,6 +340,46 @@ export type NewPodcastEpisode = Omit<PodcastEpisode, "id" | "createdAt" | "updat
 /** What the shelf lists (no script). */
 export type PodcastSummary = Omit<PodcastEpisode, "lines"> & { lineCount: number };
 
+// ---- Phase 2: long recordings (recording-notes.md section 6) ------------------------------------
+
+export type RecordingJobStatus = "uploading" | "running" | "summary";
+/** A long recording being written out part by part. Exists only while it runs (deleted when done or stopped). */
+export type RecordingJob = {
+  id: string;
+  subjectId: string;
+  /** The note that fills in; null until the last part is uploaded. */
+  noteId: string | null;
+  name: string;
+  /** The student's local day it started ("YYYY-MM-DD"): its go and listening time count then. */
+  day: string;
+  partCount: number;
+  /** Each part's length as the browser cut it (seconds; a hint, every part is measured). */
+  partSecs: number[];
+  totalSec: number;
+  totalBytes: number;
+  partsUploaded: number;
+  partsDone: number;
+  /** Failed tries at the current part (busy waits don't count). */
+  partTries: number;
+  /** Seconds the server measured and wrote out so far. */
+  heardSec: number;
+  status: RecordingJobStatus;
+  /** The tab writing it out and when it last asked for a part (one tab at a time). */
+  driver: string | null;
+  drivenAt: string | null;
+  waitUntil: string | null;
+  waitReason: "busy" | "allowance" | null;
+  /** The transcript of the ~20 minutes not yet summed up. */
+  windowText: string;
+  /** Short summaries of each ~20 minutes so far (grounded sentences). */
+  summaries: string[];
+  touchedAt: string;
+  createdAt: string;
+};
+export type NewRecordingJob = Pick<RecordingJob, "subjectId" | "name" | "day" | "partSecs" | "totalSec" | "totalBytes">;
+export type RecordingJobPatch = Partial<Pick<RecordingJob,
+  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "status" | "driver" | "drivenAt" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
+
 export type ExportBundle = {
   exportedAt: string;
   profile: Profile;
@@ -585,6 +625,24 @@ export interface Repo {
   setPodcastDeleted(id: string, deleted: boolean): Promise<void>;
   /** Removes episodes deleted before this instant (their Undo has long expired). */
   purgeDeletedPodcasts(subjectId: string, beforeIso: string): Promise<void>;
+
+  // ---- Phase 2: long recordings ----
+  /** The student's one long recording in progress, if any. */
+  getRecordingJob(): Promise<RecordingJob | null>;
+  /** Starts a job; throws "recording job exists" when the student already has one. */
+  createRecordingJob(input: NewRecordingJob): Promise<RecordingJob>;
+  /**
+   * Changes a job. With `expect`, only when those fields still have those values (so two requests
+   * can't both write out the same part); false when nothing changed.
+   */
+  updateRecordingJob(id: string, patch: RecordingJobPatch, expect?: Partial<Pick<RecordingJob, "partsDone" | "partsUploaded" | "status">>): Promise<boolean>;
+  /** Takes the job for this tab when no tab holds it, this tab does, or the holder went quiet before `staleBeforeIso`. */
+  claimRecordingJob(id: string, driver: string, staleBeforeIso: string): Promise<boolean>;
+  deleteRecordingJob(id: string): Promise<void>;
+  /** Takes `seconds` of the day's listening time if they fit under `max`; false when they don't. */
+  reserveAudioSeconds(day: string, seconds: number, max: number): Promise<boolean>;
+  refundAudioSeconds(day: string, seconds: number): Promise<void>;
+  audioSecondsUsed(day: string): Promise<number>;
 
   getProfile(): Promise<Profile>;
   updateProfile(patch: SettingsUpdate): Promise<void>;

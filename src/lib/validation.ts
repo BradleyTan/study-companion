@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { JOB_MAX_PARTS, PART_MAX_BYTES, PART_MAX_SEC, PART_SLACK_SEC } from "./limits/ai";
 import { EXAM_COPY, isExamDate } from "./progress/exam";
 import { safeTimeZone } from "./srs/due";
 import { MAX_PLANNED_SEC, MIN_LOG_SEC, RANGES } from "./timer/machine";
@@ -298,3 +299,22 @@ export const makeRecordingInput = z.object({
   name: z.string().trim().min(1, "Give the recording a name.").max(80, "Keep the name under 80 characters."),
 });
 export type MakeRecordingInput = z.infer<typeof makeRecordingInput>;
+
+// ---- Long recordings (recording-notes.md section 6) ------------------------------------------------
+const recordingName = z.string().trim().min(1, "Give the recording a name.").max(80, "Keep the name under 80 characters.");
+const audioExt = z.enum(["mp3", "m4a", "wav", "webm", "ogg", "flac"]);
+/** Start a long recording: the parts as the browser cut them (lengths are hints; the server measures each part). */
+export const startRecordingJobInput = z.object({
+  subjectId: id,
+  name: recordingName,
+  /** The parts' type, for their uploads' content type only: the server checks the bytes. */
+  ext: audioExt,
+  parts: z.array(z.object({
+    sec: z.number().positive().max(PART_MAX_SEC + PART_SLACK_SEC),
+    size: z.number().int().positive().max(PART_MAX_BYTES, "A part must be under 24 MB."),
+  })).min(1).max(JOB_MAX_PARTS),
+});
+export const recordingPartUploadInput = z.object({ jobId: id, index: z.number().int().min(0).max(JOB_MAX_PARTS - 1), size: z.number().int().positive().max(PART_MAX_BYTES, "A part must be under 24 MB.") });
+export const recordingJobInput = z.object({ jobId: id });
+/** One more part written out, asked by the tab that drives the job (`driver` is that tab's random id). */
+export const recordingPartInput = z.object({ jobId: id, driver: id });

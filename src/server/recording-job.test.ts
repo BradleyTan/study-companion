@@ -1,0 +1,296 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { demoRepo, store } from "./repo/demo";
+import type { Repo } from "./repo/types";
+
+// Long recordings (recording-notes.md section 6), on the demo repo. No AI key: the local transcript
+// and summaries stand in. Groq answers are played with a stubbed fetch; nothing calls Groq live.
+let repo: Repo;
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("./session", () => ({
+  getRepo: async () => repo,
+  requireUser: async () => ({ id: repo.userId, email: null, demo: true, lastSignInAt: null }),
+}));
+const jobs = await import("./recording-job");
+const { recordingPartPath } = await import("./files");
+const { makeRecordingNote } = await import("./recording");
+const { recordingPath } = await import("./files");
+const { utcDay } = await import("./ai");
+const { wav } = await import("./recording.test-audio");
+
+const driver = "11111111-1111-4111-8111-111111111111";
+const other = "22222222-2222-4222-8222-222222222222";
+
+async function setup() {
+  repo = demoRepo(crypto.randomUUID());
+  return (await repo.createSubject({ name: "Bio", colour: "mint", emoji: "🧬" })).id;
+}
+const parts = (secs: number[]) => secs.map((sec) => ({ sec, size: 16000 * sec + 44 }));
+
+/** Starts a job, "uploads" its parts (WAVs of the given real lengths) and finishes the upload. */
+async function started(subjectId: string, secs: number[], real: number[] = secs) {
+  const s = await jobs.startRecordingJob({ subjectId, name: "Lecture 5", ext: "wav", parts: parts(secs) });
+  if (!s.ok || s.result.status !== "started") throw new Error(JSON.stringify(s));
+  const id = s.result.job.id;
+  for (let i = 0; i < real.length; i++) {
+    const up = await jobs.recordingPartUpload({ jobId: id, index: i, size: 1000 });
+    expect(up).toMatchObject({ ok: true, upload: { mode: "demo" } });
+    store.files.set(recordingPartPath(repo.userId, id, i), wav(real[i]));
+  }
+  const fin = await jobs.finishRecordingUpload({ jobId: id });
+  if (!fin.ok) throw new Error(fin.error);
+  return fin.job;
+}
+const part = (jobId: string, d = driver) => jobs.runRecordingPart({ jobId, driver: d });
+const day = () => utcDay();
+const hasPart = (jobId: string, i: number) => store.files.has(recordingPartPath(repo.userId, jobId, i));
+
+beforeEach(() => {
+  vi.stubEnv("GROQ_API_KEY", "");
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+  vi.stubEnv("CLOUDFLARE_AI_TOKEN", "");
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("starting a long recording", () => {
+  it("reserves one go and the whole length in listening time on the day it starts", async () => {
+    const subjectId = await setup();
+    const r = await jobs.startRecordingJob({ subjectId, name: "Lecture 5", ext: "wav", parts: parts([600, 600, 300]) });
+    if (!r.ok || r.result.status !== "started") throw new Error(JSON.stringify(r));
+    expect(r.result.job).toMatchObject({ partCount: 3, partsDone: 0, totalSec: 1500, status: "uploading" });
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(1);
+    expect(await repo.audioSecondsUsed(day())).toBe(1500);
+  });
+
+  it("one at a time: a second start is told which one is running", async () => {
+    const subjectId = await setup();
+    await started(subjectId, [30, 30]);
+    const r = await jobs.startRecordingJob({ subjectId, name: "Another", ext: "wav", parts: parts([600, 600]) });
+    expect(r).toMatchObject({ ok: true, result: { status: "job_running", job: { name: "Lecture 5", partCount: 2 } } });
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(1);
+  });
+
+  it("refuses more than today's listening time, over 2 hours, too many parts and bad input", async () => {
+    const subjectId = await setup();
+    await repo.reserveAudioSeconds(day(), 5000, 7200);
+    const r = await jobs.startRecordingJob({ subjectId, name: "Long", ext: "mp3", parts: parts([600, 600, 600, 600]) });
+    expect(r).toMatchObject({ ok: true, result: { status: "audio_limit", leftSec: 2200 } });
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(0);
+    await repo.refundAudioSeconds(day(), 5000);
+    expect((await jobs.startRecordingJob({ subjectId, name: "Huge", ext: "mp3", parts: parts(Array(13).fill(600)) }))).toMatchObject({ ok: true, result: { status: "too_long" } });
+    expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: parts(Array(17).fill(60)) })).ok).toBe(false);
+    expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "exe", parts: parts([600]) })).ok).toBe(false);
+    expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: [{ sec: 700, size: 10 }] })).ok).toBe(false);
+    expect(await jobs.startRecordingJob({ subjectId: crypto.randomUUID(), name: "x", ext: "mp3", parts: parts([600]) })).toEqual({ ok: false, error: "Subject not found." });
+  });
+
+  it("refuses when today's 3 recordings are used", async () => {
+    const subjectId = await setup();
+    for (let i = 0; i < 3; i++) await repo.reserveAi(day(), "audio", 3, 9);
+    expect(await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: parts([600, 60]) })).toMatchObject({ ok: true, result: { status: "limit" } });
+    expect(await repo.audioSecondsUsed(day())).toBe(0);
+  });
+
+  it("cancel while uploading deletes the parts and gives the go and the listening time back", async () => {
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "L", ext: "wav", parts: parts([600, 300]) });
+    if (!s.ok || s.result.status !== "started") throw new Error();
+    store.files.set(recordingPartPath(repo.userId, s.result.job.id, 0), wav(5));
+    expect(await jobs.cancelRecordingJob({ jobId: s.result.job.id })).toEqual({ ok: true });
+    expect(hasPart(s.result.job.id, 0)).toBe(false);
+    expect(await repo.getRecordingJob()).toBeNull();
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(0);
+    expect(await repo.audioSecondsUsed(day())).toBe(0);
+  });
+
+  it("an upload left behind for 10 minutes is cancelled the next time the student comes back", async () => {
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "L", ext: "wav", parts: parts([600, 300]) });
+    if (!s.ok || s.result.status !== "started") throw new Error();
+    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 11 * 60_000).toISOString();
+    expect((await jobs.recordingState()).job).toBeNull();
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(0);
+  });
+});
+
+describe("writing out part by part", () => {
+  it("fills the note in part by part, deletes each part once written, then adds the summary", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 20]);
+    expect(job.noteId).toBeTruthy();
+    let note = (await repo.getNote(job.noteId!))!;
+    expect(note.title).toBe("Recording: Lecture 5");
+    expect(note.contentText).toContain("Still writing: 0 of 3 parts.");
+    expect(await jobs.noteBeingWritten(repo, note.id)).toBe(true);
+
+    let r = await part(job.id);
+    expect(r).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 1, leftSec: 50 } } });
+    expect(hasPart(job.id, 0)).toBe(false);
+    expect(hasPart(job.id, 1)).toBe(true);
+    note = (await repo.getNote(job.noteId!))!;
+    expect(note.contentText).toContain("Still writing: 1 of 3 parts.");
+    expect(note.contentText).toContain("An enzyme is a protein");
+    // Other features can use the words so far.
+    expect((await repo.listChunks({ noteId: note.id })).length).toBeGreaterThan(0);
+
+    r = await part(job.id);
+    expect(r).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 2 } } });
+    // After two parts (~20 minutes) a short summary was kept and the window emptied.
+    expect((await repo.getRecordingJob())!.summaries.length).toBeGreaterThan(0);
+    expect((await repo.getRecordingJob())!.windowText).toBe("");
+    r = await part(job.id);
+    expect(r).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 3, status: "summary" } } });
+    r = await part(job.id);
+    if (!r.ok || r.result.status !== "done") throw new Error(JSON.stringify(r));
+    expect(r.result).toMatchObject({ noteId: note.id, title: "Lecture 5", summary: true, quota: { used: 1 } });
+    expect(await repo.getRecordingJob()).toBeNull();
+    note = (await repo.getNote(job.noteId!))!;
+    const blocks = note.contentText.split("\n\n");
+    expect(blocks[0]).toMatch(/formulas\.$/);
+    expect(blocks.indexOf("Summary")).toBeLessThan(blocks.indexOf("What was said"));
+    expect(blocks).toContain("⏱ 0:30");
+    expect(blocks).toContain("⏱ 1:00");
+    expect(await jobs.noteBeingWritten(repo, note.id)).toBe(false);
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(1);
+    // Listening time: what was heard (80 s) stays used.
+    expect(await repo.audioSecondsUsed(day())).toBeGreaterThanOrEqual(80);
+    expect([...store.files.keys()].some((k) => k.includes(job.id))).toBe(false);
+  });
+
+  it("one tab at a time: another tab gets 'other_tab' while the first keeps asking", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30]);
+    await part(job.id, driver);
+    expect(await part(job.id, other)).toMatchObject({ ok: true, result: { status: "other_tab", job: { driver } } });
+    // The first tab goes quiet for 90 s: the other one may take over (Continue).
+    store.recordingJobs.get(repo.userId)!.drivenAt = new Date(Date.now() - 91_000).toISOString();
+    expect(await part(job.id, other)).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 2 } } });
+  });
+
+  it("a part past the recording's length is refused, deleted and marked", async () => {
+    const subjectId = await setup();
+    // The browser said 30 + 30 s; the second part really holds 120 s.
+    const job = await started(subjectId, [30, 30], [30, 120]);
+    await part(job.id);
+    await part(job.id);
+    expect(hasPart(job.id, 1)).toBe(false);
+    expect((await repo.getNote(job.noteId!))!.contentText).toContain("⏱ 0:30 (this part was past the recording's length)");
+  });
+
+  it("a missing or unreadable part is marked and the job carries on", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30], [30]);
+    store.files.set(recordingPartPath(repo.userId, job.id, 2), new TextEncoder().encode("not audio at all, just text"));
+    await part(job.id);
+    await part(job.id);
+    await part(job.id);
+    const text = (await repo.getNote(job.noteId!))!.contentText;
+    expect(text).toContain("⏱ 0:30 (we couldn't write out this part)");
+    expect(text).toContain("⏱ 1:00 (we couldn't write out this part)");
+    expect(hasPart(job.id, 2)).toBe(false);
+  });
+
+  it("Groq busy: the part waits (kept, nothing heard), and asking again early just waits", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30]);
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 429, headers: { "retry-after": "120" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await part(job.id);
+    if (!r.ok || r.result.status !== "waiting") throw new Error(JSON.stringify(r));
+    expect(r.result.job.waitReason).toBe("busy");
+    expect(r.result.job.waitSec).toBeGreaterThan(100);
+    expect(hasPart(job.id, 0)).toBe(true);
+    const calls = fetchMock.mock.calls.length;
+    expect(await part(job.id)).toMatchObject({ ok: true, result: { status: "waiting" } });
+    expect(fetchMock.mock.calls.length).toBe(calls);
+    // Only the Groq speech endpoint was asked.
+    for (const c of fetchMock.mock.calls as unknown as [string][]) expect(String(c[0])).toContain("api.groq.com");
+  });
+
+  it("a part that fails 3 times is marked and the job carries on", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30]);
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    await part(job.id);
+    await part(job.id);
+    expect(hasPart(job.id, 0)).toBe(true);
+    const r = await part(job.id);
+    expect(r).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 1 } } });
+    expect(hasPart(job.id, 0)).toBe(false);
+    expect((await repo.getNote(job.noteId!))!.contentText).toContain("⏱ 0:00 (we couldn't write out this part)");
+  });
+
+  it("Stop keeps what's written, deletes the rest, gives unheard listening time back and keeps the go", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30]);
+    await part(job.id);
+    expect(await jobs.stopRecordingJob({ jobId: job.id })).toEqual({ ok: true });
+    expect(hasPart(job.id, 1) || hasPart(job.id, 2)).toBe(false);
+    expect(await repo.getRecordingJob()).toBeNull();
+    const note = (await repo.getNote(job.noteId!))!;
+    expect(note.contentText.split("\n\n")[0]).toMatch(/We stopped after 0:30 of 1:30, so there's no summary\.$/);
+    expect(note.contentText).not.toContain("Summary");
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(1);
+    expect(await repo.audioSecondsUsed(day())).toBe(30);
+    expect(await part(job.id)).toMatchObject({ ok: true, result: { status: "gone" } });
+  });
+
+  it("a job untouched for a day is stopped with the spec's line", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30]);
+    await part(job.id);
+    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 25 * 3600_000).toISOString();
+    expect((await jobs.recordingState()).job).toBeNull();
+    expect((await repo.getNote(job.noteId!))!.contentText).toContain("We stopped writing this out after a day away, and deleted the rest of the recording. 1 of 3 parts were written out.");
+    expect(hasPart(job.id, 1)).toBe(false);
+  });
+
+  it("the daily clean-up stops stale jobs with the secret key's remover", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30]);
+    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 25 * 3600_000).toISOString();
+    const removed: string[] = [];
+    const n = await jobs.sweepStaleRecordingJobs(async () => [{ userId: repo.userId }], () => repo, async (p) => { removed.push(...p); });
+    expect(n).toBe(1);
+    expect(removed).toEqual([recordingPartPath(repo.userId, job.id, 0), recordingPartPath(repo.userId, job.id, 1)]);
+    expect(await repo.getRecordingJob()).toBeNull();
+  });
+
+  it("the note's text can't be edited while it's written out", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30]);
+    expect(await jobs.noteBeingWritten(repo, job.noteId!)).toBe(true);
+    expect(await jobs.noteBeingWritten(repo, crypto.randomUUID())).toBe(false);
+  });
+
+  it("the note deleted mid-way stops the job and deletes the parts", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30]);
+    await repo.deleteNote(job.noteId!);
+    expect(await part(job.id)).toMatchObject({ ok: true, result: { status: "stopped" } });
+    expect(hasPart(job.id, 0)).toBe(false);
+    expect(await repo.getRecordingJob()).toBeNull();
+  });
+
+  it("refuses a bad driver id and another student's job id", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30]);
+    expect((await jobs.runRecordingPart({ jobId: job.id, driver: "not-a-uuid" })).ok).toBe(false);
+    expect(await part(crypto.randomUUID())).toMatchObject({ ok: true, result: { status: "gone" } });
+  });
+});
+
+describe("short recordings and the daily listening time", () => {
+  it("a short recording uses its measured length, and is refused past today's 2 hours (no go used)", async () => {
+    const subjectId = await setup();
+    store.files.set(recordingPath(repo.userId), wav(90));
+    const r = await makeRecordingNote({ subjectId, name: "One" });
+    expect(r).toMatchObject({ ok: true, result: { status: "made" } });
+    expect(await repo.audioSecondsUsed(day())).toBe(90);
+    await repo.reserveAudioSeconds(day(), 7050, 7200);
+    store.files.set(recordingPath(repo.userId), wav(90));
+    const refused = await makeRecordingNote({ subjectId, name: "Two" });
+    expect(refused).toMatchObject({ ok: true, result: { status: "audio_limit", leftSec: 60, quota: { used: 1 } } });
+  });
+});

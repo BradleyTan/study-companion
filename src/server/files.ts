@@ -111,26 +111,66 @@ export async function removeRecording(user: CurrentUser) {
   await removeFiles(user, [recordingPath(user.id)]);
 }
 
+// Long recordings (recording-notes.md 6): each part waits at <user>/recordings/<job id>/part-NN only
+// until it's written out. The job's folder goes when the job ends (done, stopped, or a day untouched).
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function recordingPartPath(userId: string, jobId: string, index: number): string {
+  if (!UUID.test(jobId) || !Number.isInteger(index) || index < 0 || index > 99) throw new Error("Bad part path");
+  return `${userId}/recordings/${jobId}/part-${String(index).padStart(2, "0")}`;
+}
+
+/** Removes parts [from, count) of a job (all of them by default). */
+export async function removeRecordingParts(user: CurrentUser, jobId: string, count: number, from = 0) {
+  const paths: string[] = [];
+  for (let i = from; i < count; i++) paths.push(recordingPartPath(user.id, jobId, i));
+  await removeFiles(user, paths);
+}
+
 /**
  * Daily sweep (RN-3), with the secret key: every student's waiting recording older than
- * RECORDING_STALE_MS, i.e. an upload nobody finished. Returns how many were removed.
+ * RECORDING_STALE_MS (an upload nobody finished), and the parts of long recordings whose job is
+ * gone (it ended but a delete failed). Parts of a job that still exists are left for the job:
+ * stale jobs are stopped first (sweepStaleRecordingJobs), which deletes their parts. `liveJobs`
+ * says which job ids still exist. Returns how many files were removed.
  */
-export async function sweepStaleRecordings(now = Date.now()): Promise<number> {
+export async function sweepStaleRecordings(now = Date.now(), liveJobs: (ids: string[]) => Promise<Set<string>> = liveJobIds): Promise<number> {
   const db = createSupabaseAdminClient().storage.from(BUCKET);
   let removed = 0;
+  const remove = async (paths: string[]) => {
+    if (!paths.length) return;
+    const { error: rmError } = await db.remove(paths);
+    if (rmError) throw new Error(`sweep remove: ${rmError.message}`);
+    removed += paths.length;
+  };
+  const old = (o: { created_at?: string | null }) => !o.created_at || now - Date.parse(o.created_at) > RECORDING_STALE_MS;
   for (let offset = 0; offset < 100_000; offset += 1000) {
     const { data: folders, error } = await db.list("", { limit: 1000, offset });
     if (error) throw new Error(`sweep list: ${error.message}`);
     for (const f of folders ?? []) {
       if (!f.name || f.id) continue; // folders only (files have an id)
       const { data } = await db.list(`${f.name}/recordings`, { limit: 100 });
-      const old = (data ?? []).filter((o) => o.name && (!o.created_at || now - Date.parse(o.created_at) > RECORDING_STALE_MS)).map((o) => `${f.name}/recordings/${o.name}`);
-      if (!old.length) continue;
-      const { error: rmError } = await db.remove(old);
-      if (rmError) throw new Error(`sweep remove: ${rmError.message}`);
-      removed += old.length;
+      const entries = data ?? [];
+      // Files straight in recordings/ (the one-step upload).
+      await remove(entries.filter((o) => o.name && o.id && old(o)).map((o) => `${f.name}/recordings/${o.name}`));
+      // Folders in recordings/ are long recordings' parts: swept only when their job is gone.
+      const jobFolders = entries.filter((o) => o.name && !o.id && UUID.test(o.name)).map((o) => o.name);
+      if (!jobFolders.length) continue;
+      const live = await liveJobs(jobFolders);
+      for (const job of jobFolders) {
+        if (live.has(job)) continue;
+        const { data: parts } = await db.list(`${f.name}/recordings/${job}`, { limit: 100 });
+        await remove((parts ?? []).filter((o) => o.name && o.id && old(o)).map((o) => `${f.name}/recordings/${job}/${o.name}`));
+      }
     }
     if (!folders || folders.length < 1000) break;
   }
   return removed;
+}
+
+async function liveJobIds(ids: string[]): Promise<Set<string>> {
+  const { data, error } = await createSupabaseAdminClient().from("recording_jobs").select("id").in("id", ids);
+  if (error) throw new Error(`sweep jobs: ${error.message}`);
+  return new Set((data ?? []).map((r) => r.id as string));
 }

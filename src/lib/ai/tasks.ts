@@ -131,3 +131,12 @@ export function summaryTask(passages: Passage[]): AiTask<Summary> {
     rateLimitWaitSec: 20,
   };
 }
+
+/**
+ * Long recordings (recording-notes.md 6): the summary of about 20 minutes of transcript, with
+ * gpt-oss-20b (its own free allowance, beside gpt-oss-120b's). The final summary and key points are
+ * then made by summaryTask (gpt-oss-120b) from these. Same grounding checks.
+ */
+export function windowSummaryTask(passages: Passage[]): AiTask<Summary> {
+  return { ...summaryTask(passages), groqModel: GROQ_MODELS.flashcards, maxTokens: 1200 };
+}

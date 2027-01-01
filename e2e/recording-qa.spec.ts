@@ -10,11 +10,11 @@ test.use({
   launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
 });
 
-/** Mono PCM WAV of `sec` seconds (8 kHz). `bits` 8 keeps long files small. */
-function wav(sec: number, opts: { bits?: 8 | 16; seed?: number } = {}): Buffer {
+/** Mono PCM WAV of `sec` seconds (8 kHz, or `rate`). `bits` 8 and a low rate keep long files small. */
+function wav(sec: number, opts: { bits?: 8 | 16; seed?: number; rate?: number } = {}): Buffer {
   const bits = opts.bits ?? 16;
   const bytes = bits / 8;
-  const rate = 8000;
+  const rate = opts.rate ?? 8000;
   const n = Math.round(rate * sec);
   const b = Buffer.alloc(44 + n * bytes);
   b.write("RIFF", 0); b.writeUInt32LE(36 + n * bytes, 4); b.write("WAVE", 8);
@@ -68,26 +68,26 @@ test("empty notes box: new copy and the three buttons; on a phone every control 
   const dialog = await openDialog(page);
   if (phone) expect(await smallTargets(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
-  await expect(dialog.getByText("MP3, M4A, WAV, WebM, OGG or FLAC, up to 10 minutes and 25 MB.")).toBeHidden();
+  await expect(dialog.getByText("MP3, M4A, WAV, WebM, OGG or FLAC, up to 2 hours.")).toBeHidden();
   await dialog.getByRole("button", { name: "Upload audio" }).click();
-  await expect(dialog.getByText("MP3, M4A, WAV, WebM, OGG or FLAC, up to 10 minutes and 25 MB.")).toBeVisible();
+  await expect(dialog.getByText("MP3, M4A, WAV, WebM, OGG or FLAC, up to 2 hours.")).toBeVisible();
   await expect(dialog.getByTestId("audio-input")).toHaveAttribute("accept", /audio\/\*.*\.mp3.*\.m4a.*\.wav.*\.webm.*\.ogg.*\.oga.*\.flac/);
 });
 
-test("a file over 10 minutes is refused before upload with its length", async ({ page }) => {
+test("a file over 2 hours is refused before upload with its length", async ({ page }) => {
   await openSubject(page, "History");
   const dialog = await openDialog(page);
-  await pickWav(dialog, "long lecture.wav", wav(14 * 60 + 20, { bits: 8 }));
-  await expect(dialog.getByRole("alert")).toHaveText("That recording is 14:20 long. Notes from a recording work with up to 10 minutes. Trim it, or record the part you need.", { timeout: 15_000 });
+  await pickWav(dialog, "long lecture.wav", wav(2 * 3600 + 14 * 60 + 20, { bits: 8, rate: 4000 }));
+  await expect(dialog.getByRole("alert")).toHaveText("That recording is 2:14:20 long. Notes from a recording work with up to 2 hours. Trim it, or record the part you need.", { timeout: 15_000 });
   await expect(dialog.getByTestId("make-recording-note")).toHaveCount(0);
 });
 
-test("a file over 25 MB is refused before upload", async ({ page }) => {
+test("a file over 25 MB that isn't audio is refused before upload", async ({ page }) => {
   await openSubject(page, "Law");
   const dialog = await openDialog(page);
   await dialog.getByRole("button", { name: "Upload audio" }).click();
   await dialog.getByTestId("audio-input").setInputFiles({ name: "huge.mp3", mimeType: "audio/mpeg", buffer: Buffer.alloc(26 * 1024 * 1024, 1) });
-  await expect(dialog.getByRole("alert")).toHaveText("That file is over 25 MB.");
+  await expect(dialog.getByRole("alert")).toHaveText("We couldn't play that file. Try an MP3, M4A or WAV.", { timeout: 15_000 });
 });
 
 test("the same file again uses another go (nothing is cached); after 3 recordings the chip shows 0 and both start buttons are disabled", async ({ page }) => {
@@ -120,7 +120,7 @@ const messages: [string, Record<string, unknown>, string, boolean][] = [
   ["limit", { status: "limit" }, "You've had all of today's tries at notes from recordings. More tomorrow.", false],
   ["allowance", { status: "allowance" }, "StudyNest's free listening time is used up for today. Try again tomorrow.", false],
   ["no_speech", { status: "no_speech" }, "We couldn't hear any words in that recording. Check the right microphone is picked, or try a file with speech in it.", true],
-  ["too_long", { status: "too_long" }, "That recording is over 10 minutes. Trim it, or record the part you need.", false],
+  ["too_long", { status: "too_long" }, "That recording is over 2 hours. Trim it, or record the part you need.", false],
   ["failed", { status: "failed" }, "Something went wrong on our side. Try again in a minute.", true],
   ["bad_file", { status: "bad_file" }, "We couldn't play that file. Try an MP3, M4A or WAV.", false],
   ["full", { status: "full" }, "A subject can hold up to 500 notes.", false],
@@ -201,8 +201,9 @@ test("no MediaRecorder: opens on Upload audio with Record now disabled and the h
   await expect(dialog.getByText("Recording isn't available in this browser. Upload a file instead.")).toBeVisible();
 });
 
-test("the recording clock uses wall-clock time and stops itself at 10:00", async ({ page, browserName }) => {
+test("the recording clock uses wall-clock time, starts a new part every 10 minutes and stops itself at 2 hours", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "fake microphone is a Chromium flag");
+  test.slow();
   await page.clock.install();
   await openSubject(page, "Maths");
   const dialog = await openDialog(page);
@@ -211,10 +212,21 @@ test("the recording clock uses wall-clock time and stops itself at 10:00", async
   await expect(rec).toBeVisible();
   // One jump, timers fire at most once (like a throttled background tab): the clock still shows the real time.
   await page.clock.fastForward("03:05");
-  await expect(rec).toContainText("REC 3:05 / 10:00");
-  await page.clock.fastForward("07:00");
-  await expect(dialog.getByText("We stopped at 10 minutes.")).toBeVisible();
-  await expect(dialog.getByText("Your recording · 10:00")).toBeVisible();
+  await expect(rec).toContainText("REC 3:05");
+  await expect(dialog.getByTestId("record-hint")).toHaveText("Up to 2 hours");
+  // Then five minutes at a time, so each 10-minute part is cut on time (silently: no text changes).
+  for (let m = 5; m < 115; m += 5) {
+    await page.clock.fastForward(m === 5 ? "01:55" : "05:00");
+    await page.waitForTimeout(150);
+  }
+  await expect(rec).toContainText(/REC 1:50:\d\d/);
+  await expect(dialog.getByTestId("record-hint")).toHaveText(/^Up to 2 hours · (9|10) min left$/);
+  await page.clock.fastForward("05:00");
+  await expect(dialog.getByTestId("record-hint")).toHaveText("5 minutes left");
+  await page.waitForTimeout(150);
+  await page.clock.fastForward("05:00");
+  await expect(dialog.getByText("We stopped at 2 hours.")).toBeVisible();
+  await expect(dialog.getByText("2:00:00 recorded · 12 parts")).toBeVisible();
 });
 
 test("keyboard only: open, switch to upload and close with Escape", async ({ page }) => {

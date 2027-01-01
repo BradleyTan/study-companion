@@ -4,8 +4,8 @@
 // is ever read as HTML or Markdown.
 import { clockText } from "./audio";
 
-type TextNode = { type: "text"; text: string };
-type Block =
+export type TextNode = { type: "text"; text: string };
+export type Block =
   | { type: "paragraph"; content: TextNode[] }
   | { type: "heading"; attrs: { level: 2 }; content: TextNode[] }
   | { type: "bulletList"; content: { type: "listItem"; content: { type: "paragraph"; content: TextNode[] }[] }[] };
@@ -13,18 +13,21 @@ type Block =
 export type RecordingSummary = { overview: string[]; points: string[] };
 
 const t = (text: string): TextNode => ({ type: "text", text });
-const para = (text: string): Block => ({ type: "paragraph", content: [t(text)] });
-const heading = (text: string): Block => ({ type: "heading", attrs: { level: 2 }, content: [t(text)] });
-const bullets = (items: string[]): Block => ({ type: "bulletList", content: items.map((i) => ({ type: "listItem", content: [{ type: "paragraph", content: [t(i)] }] })) });
+export const para = (text: string): Block => ({ type: "paragraph", content: [t(text)] });
+export const heading = (text: string): Block => ({ type: "heading", attrs: { level: 2 }, content: [t(text)] });
+export const bullets = (items: string[]): Block => ({ type: "bulletList", content: items.map((i) => ({ type: "listItem", content: [{ type: "paragraph", content: [t(i)] }] })) });
 
 export const NOTE_TITLE_MAX = 200;
 export const recordingNoteTitle = (name: string) => `Recording: ${name}`.slice(0, NOTE_TITLE_MAX);
 
 /** The note's first line. */
 export function recordingIntro(name: string, durationSec: number, summarised: boolean): string {
-  const base = `🎙 Written out from your recording "${name}" (${clockText(durationSec)}). We may have misheard some words, so check names, numbers and formulas.`;
+  const base = introBase(name, durationSec);
   return summarised ? base : `${base} We couldn't write the summary this time.`;
 }
+
+export const introBase = (name: string, durationSec: number) =>
+  `🎙 Written out from your recording "${name}" (${clockText(durationSec)}). We may have misheard some words, so check names, numbers and formulas.`;
 
 export function recordingDocument(input: { name: string; durationSec: number; summary: RecordingSummary | null; paragraphs: string[] }): {
   title: string; contentJson: { type: "doc"; content: Block[] }; contentText: string;

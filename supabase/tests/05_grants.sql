@@ -90,6 +90,15 @@ select pg_temp.check(not has_table_privilege('authenticated', 'public.podcast_ep
 select pg_temp.check(not has_table_privilege('anon', 'public.podcast_episodes', 'select'), 'anon cannot read podcast_episodes');
 select pg_temp.check(exists (select from pg_policy where polrelid = 'public.podcast_episodes'::regclass and polcmd = 'r')
   and not exists (select from pg_policy where polrelid = 'public.podcast_episodes'::regclass and polcmd <> 'r'), 'podcast_episodes has only a read policy');
+-- Long recordings: jobs are read-only to students (the server writes them with the secret key).
+select pg_temp.check(has_table_privilege('authenticated', 'public.recording_jobs', 'select'), 'students can read recording_jobs');
+select pg_temp.check(not has_table_privilege('authenticated', 'public.recording_jobs', 'insert') and not has_table_privilege('authenticated', 'public.recording_jobs', 'update')
+  and not has_table_privilege('authenticated', 'public.recording_jobs', 'delete') and not has_table_privilege('authenticated', 'public.recording_jobs', 'truncate'), 'students cannot write recording_jobs');
+select pg_temp.check(not has_table_privilege('anon', 'public.recording_jobs', 'select'), 'anon cannot read recording_jobs');
+select pg_temp.check(exists (select from pg_policy where polrelid = 'public.recording_jobs'::regclass and polcmd = 'r')
+  and not exists (select from pg_policy where polrelid = 'public.recording_jobs'::regclass and polcmd <> 'r'), 'recording_jobs has only a read policy');
+select pg_temp.check(not has_function_privilege('authenticated', 'public.ai_audio_reserve(uuid, date, integer, integer)', 'execute')
+  and not has_function_privilege('authenticated', 'public.ai_audio_refund(uuid, date, integer)', 'execute'), 'students cannot call the listening-time functions');
 select pg_temp.check(not has_function_privilege('authenticated', 'public.enforce_podcast_cap()', 'execute'), 'students cannot call the podcast cap trigger function');
 -- Every table in public has RLS on, and anon can't read or call anything there (the stub grants
 -- like Supabase does by default, so this catches a table or function a migration forgot).

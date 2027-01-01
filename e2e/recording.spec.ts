@@ -73,7 +73,8 @@ test("record with the microphone, pause, stop and make the note", async ({ page,
   const dialog = page.getByRole("dialog", { name: "Notes from a recording" });
   await dialog.getByTestId("start-recording").click();
   const rec = dialog.getByTestId("recording");
-  await expect(rec).toContainText("REC 0:01 / 10:00", { timeout: 5_000 });
+  await expect(rec).toContainText("REC 0:01", { timeout: 5_000 });
+  await expect(dialog.getByTestId("record-hint")).toHaveText("Up to 2 hours");
   await dialog.getByRole("button", { name: "Pause" }).click();
   await expect(rec).toContainText("PAUSED");
   await dialog.getByRole("button", { name: "Resume" }).click();

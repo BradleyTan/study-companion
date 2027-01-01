@@ -26,6 +26,32 @@ export const RECORDINGS_PER_DAY = 3;
 export const RECORDING_MAX_SEC = 600;
 /** Biggest audio file: Groq's free-plan limit for one transcription request. */
 export const RECORDING_MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * Long recordings (recording-notes.md section 6, Bradley 2027-01-01: "Up to 2 hours on Groq, in
+ * parts"). Longer than RECORDING_MAX_SEC or bigger than RECORDING_MAX_BYTES goes in parts, cut in
+ * the browser; each part is written out on its own.
+ */
+export const RECORDING_LONG_MAX_SEC = 2 * 3600;
+/** Audio seconds per student per local day, short and long recordings together (6.9). */
+export const AUDIO_SECONDS_PER_DAY = 2 * 3600;
+/** A part is up to 10 minutes... */
+export const PART_MAX_SEC = 600;
+/** How far over 10 minutes a part may run: an in-app part is cut by a timer, and a background tab's timers can run up to a minute late. */
+export const PART_SLACK_SEC = 75;
+/** ...and under 24 MB (Groq's file limit is 25 MB; a little room for headers). */
+export const PART_MAX_BYTES = 24 * 1024 * 1024 - 64 * 1024;
+/** Most parts in one recording (12 ten-minute parts; a big WAV's parts are shorter). */
+export const JOB_MAX_PARTS = 16;
+/** Most bytes one long recording may park in Storage at once (2 hours of 320 kbps MP3 fits; bigger WAVs are converted to 16 kHz mono first). */
+export const JOB_MAX_BYTES = 300 * 1024 * 1024;
+/** Parts per ~20-minute summary (gpt-oss-20b), before the final summary (gpt-oss-120b). */
+export const SUMMARY_WINDOW_PARTS = 2;
+/** A long recording nobody has driven or continued for this long is stopped (6.8). */
+export const RECORDING_JOB_STALE_MS = 24 * 3600_000;
+/** A tab that hasn't asked for a part for this long no longer holds the job (6.1 one-tab rule). */
+export const RECORDING_DRIVER_STALE_MS = 90_000;
+/** Tries per part before it becomes "(we couldn't write out this part)" (6.6). */
+export const PART_TRIES = 3;
 /** Transcript characters the summary request reads (like study notes); more is sampled evenly. */
 export const SUMMARY_MAX_CHARS = 10_000;
 

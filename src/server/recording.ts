@@ -6,7 +6,7 @@ import { runAiTask } from "@/lib/ai/run";
 import { summaryTask, toPassages } from "@/lib/ai/tasks";
 import { runTranscription } from "@/lib/ai/transcribe";
 import { chunkPages } from "@/lib/extract/chunk";
-import { DAILY_ATTEMPTS, DAILY_LIMITS, RECORDING_MAX_BYTES, RECORDING_MAX_SEC, SUMMARY_MAX_CHARS, type Quota } from "@/lib/limits/ai";
+import { AUDIO_SECONDS_PER_DAY, DAILY_ATTEMPTS, DAILY_LIMITS, RECORDING_MAX_BYTES, RECORDING_MAX_SEC, SUMMARY_MAX_CHARS, type Quota } from "@/lib/limits/ai";
 import { sniffAudio } from "@/lib/recording/audio";
 import { recordingDocument, type RecordingSummary } from "@/lib/recording/doc";
 import { hasSpeech, toParagraphs, transcriptText, wordCount } from "@/lib/recording/transcript";
@@ -52,6 +52,7 @@ export async function startRecordingUpload(raw: unknown): Promise<ActionResult<{
 export type RecordingResult =
   | { status: "made"; noteId: string; title: string; durationSec: number; words: number; summary: boolean; points: number; quota: Quota }
   | { status: "busy"; retryAfterSec: number | null; quota: Quota }
+  | { status: "audio_limit"; leftSec: number; quota: Quota }
   | { status: "limit" | "allowance" | "failed" | "not_configured" | "no_speech" | "too_long" | "bad_file" | "missing" | "full" | "cancelled"; quota: Quota };
 
 type Heard = { transcript: string; durationSec: number; summary: RecordingSummary | null };
@@ -72,7 +73,7 @@ export async function makeRecordingNote(raw: unknown, signal?: AbortSignal): Pro
   const subject = await repo.getSubject(subjectId);
   const path = recordingPath(user.id);
   const quota = () => quotaFor(repo, "audio");
-  const result = async (r: Exclude<RecordingResult, { status: "made" } | { status: "busy" }>["status"]) => ({ ok: true as const, result: { status: r, quota: await quota() } as RecordingResult });
+  const result = async (r: Exclude<RecordingResult, { status: "made" } | { status: "busy" } | { status: "audio_limit" }>["status"]) => ({ ok: true as const, result: { status: r, quota: await quota() } as RecordingResult });
 
   // The audio is read once and deleted straight away, whatever happens next.
   const bytes = await readFile(user, path);
@@ -92,12 +93,21 @@ export async function makeRecordingNote(raw: unknown, signal?: AbortSignal): Pro
   if (mode === "off") return result("not_configured");
   const day = await studentDay(repo);
   if (!(await repo.reserveAi(day, "audio", DAILY_LIMITS.audio, DAILY_ATTEMPTS.audio))) return result("limit");
+  // The day's listening time (6.9: 2 hours, short and long recordings together), by the measured length.
+  const seconds = Math.ceil(measured);
+  if (!(await repo.reserveAudioSeconds(day, seconds, AUDIO_SECONDS_PER_DAY))) {
+    await repo.settleAi(day, "audio", false, 0, 0);
+    const leftSec = Math.max(0, AUDIO_SECONDS_PER_DAY - (await repo.audioSecondsUsed(day)));
+    return { ok: true, result: { status: "audio_limit", leftSec, quota: await quota() } };
+  }
   let settled = false;
   let tokens = { input: 0, output: 0 };
   const settle = async (good: boolean) => {
     if (settled) return;
     settled = true;
     await repo.settleAi(day, "audio", good, tokens.input, tokens.output);
+    // A failed try gives its listening time back too (nothing of it was kept).
+    if (!good) await repo.refundAudioSeconds(day, seconds);
   };
   const refunded = async (status: Parameters<typeof result>[0]) => { await settle(false); return result(status); };
   try {

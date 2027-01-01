@@ -8,7 +8,8 @@ import type { Rating, SrsState, SrsStateNum } from "@/lib/srs/scheduler";
 import type { SubjectColour } from "@/lib/subjects";
 import type {
   CalendarFeedData, CalendarLink, CardReview, ChatCitation, ChatFeedback, ChatRow, ChunkRow, ExportBundle, Flashcard, ImportPrev, Mindmap, MindmapSources, NewTimetableSlot, Note, NoteSummary,
-  PodcastEpisode, PodcastSummary, Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, Repo, ScanPage, SlotPatch, Source, StudySession, Subject, TimetableSlot, WeakTopic,
+  PodcastEpisode, PodcastSummary, Profile, Question, QuestionPatch, Quiz, QuizAnswer, QuizAttempt, RecordingJob, RecordingJobPatch, Repo, ScanPage, SlotPatch, Source, StudySession, Subject,
+  TimetableSlot, WeakTopic,
 } from "./types";
 import type { PodcastLength, PodcastLine, PodcastSource } from "@/lib/podcast/script";
 import type { Rotation } from "@/lib/scan/image";
@@ -344,6 +345,35 @@ export async function supabaseCalendarFeed(admin: SupabaseClient, hash: string):
     subjects: (subjects.data ?? []).map((r) => ({ id: r.id as string, name: r.name as string, emoji: r.emoji as string })),
   };
 }
+
+const toRecordingJob = (r: Row): RecordingJob => ({
+  id: r.id as string,
+  subjectId: r.subject_id as string,
+  noteId: (r.note_id as string | null) ?? null,
+  name: r.name as string,
+  day: r.day as string,
+  partCount: r.part_count as number,
+  partSecs: ((r.part_secs as unknown[] | null) ?? []).map(Number),
+  totalSec: r.total_sec as number,
+  totalBytes: Number(r.total_bytes),
+  partsUploaded: r.parts_uploaded as number,
+  partsDone: r.parts_done as number,
+  partTries: r.part_tries as number,
+  heardSec: r.heard_sec as number,
+  status: r.status as RecordingJob["status"],
+  driver: (r.driver as string | null) ?? null,
+  drivenAt: (r.driven_at as string | null) ?? null,
+  waitUntil: (r.wait_until as string | null) ?? null,
+  waitReason: (r.wait_reason as RecordingJob["waitReason"]) ?? null,
+  windowText: (r.window_text as string | null) ?? "",
+  summaries: ((r.summaries as unknown[] | null) ?? []).filter((x): x is string => typeof x === "string"),
+  touchedAt: r.touched_at as string,
+  createdAt: r.created_at as string,
+});
+const RECORDING_JOB_COLUMNS: Record<keyof RecordingJobPatch, string> = {
+  noteId: "note_id", partsUploaded: "parts_uploaded", partsDone: "parts_done", partTries: "part_tries", heardSec: "heard_sec", status: "status", driver: "driver",
+  drivenAt: "driven_at", waitUntil: "wait_until", waitReason: "wait_reason", windowText: "window_text", summaries: "summaries", touchedAt: "touched_at",
+};
 
 const CHUNK_COLS = "id, subject_id, note_id, source_id, ordinal, page, text, content_hash";
 /** Most rows a timestamp list reads (50 pages of 1000): plenty for a 400-day streak. */
@@ -1227,6 +1257,62 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async purgeDeletedPodcasts(subjectId, beforeIso) {
       fail((await admin().from("podcast_episodes").delete().eq("subject_id", subjectId).eq("user_id", userId).lt("deleted_at", beforeIso)).error, "purgeDeletedPodcasts");
+    },
+
+    // ---- Phase 2: long recordings ----
+    // Students read their own job (RLS); every write uses the secret key pinned to them.
+    async getRecordingJob() {
+      const { data, error } = await db.from("recording_jobs").select("*").eq("user_id", userId).maybeSingle();
+      fail(error, "getRecordingJob");
+      return data ? toRecordingJob(data) : null;
+    },
+    async createRecordingJob(input) {
+      const { data, error } = await admin().from("recording_jobs").insert({
+        user_id: userId, subject_id: input.subjectId, name: input.name, day: input.day, part_count: input.partSecs.length, part_secs: input.partSecs,
+        total_sec: input.totalSec, total_bytes: input.totalBytes,
+      }).select("*").single();
+      if (error?.message.includes("recording_jobs_one_per_user")) throw new Error("recording job exists");
+      fail(error, "createRecordingJob");
+      return toRecordingJob(data);
+    },
+    async updateRecordingJob(id, patch, expect) {
+      const row: Row = {};
+      for (const [k, v] of Object.entries(patch)) row[RECORDING_JOB_COLUMNS[k as keyof RecordingJobPatch]] = v;
+      let q = admin().from("recording_jobs").update(row).eq("id", id).eq("user_id", userId);
+      if (expect?.partsDone !== undefined) q = q.eq("parts_done", expect.partsDone);
+      if (expect?.partsUploaded !== undefined) q = q.eq("parts_uploaded", expect.partsUploaded);
+      if (expect?.status !== undefined) q = q.eq("status", expect.status);
+      const { data, error } = await q.select("id");
+      fail(error, "updateRecordingJob");
+      return (data ?? []).length === 1;
+    },
+    async claimRecordingJob(id, driver, staleBeforeIso) {
+      // One atomic UPDATE: free, already this tab's, or gone quiet. driver is a checked UUID; the time is quoted.
+      const { data, error } = await admin()
+        .from("recording_jobs")
+        .update({ driver, driven_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .or(`driver.is.null,driver.eq.${driver},driven_at.lt."${staleBeforeIso}"`)
+        .select("id");
+      fail(error, "claimRecordingJob");
+      return (data ?? []).length === 1;
+    },
+    async deleteRecordingJob(id) {
+      fail((await admin().from("recording_jobs").delete().eq("id", id).eq("user_id", userId)).error, "deleteRecordingJob");
+    },
+    async reserveAudioSeconds(day, seconds, max) {
+      const { data, error } = await admin().rpc("ai_audio_reserve", { p_user_id: userId, p_day: day, p_seconds: Math.ceil(seconds), p_max: max });
+      fail(error, "reserveAudioSeconds");
+      return data === true;
+    },
+    async refundAudioSeconds(day, seconds) {
+      fail((await admin().rpc("ai_audio_refund", { p_user_id: userId, p_day: day, p_seconds: Math.ceil(seconds) })).error, "refundAudioSeconds");
+    },
+    async audioSecondsUsed(day) {
+      const { data, error } = await db.from("ai_usage").select("audio_seconds").eq("user_id", userId).eq("day", day).eq("kind", "audio").maybeSingle();
+      fail(error, "audioSecondsUsed");
+      return (data?.audio_seconds as number | undefined) ?? 0;
     },
 
     async getProfile(): Promise<Profile> {
