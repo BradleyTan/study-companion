@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { APP_BUDGET, appBudgetFor, DAILY_ATTEMPTS, DAILY_LIMITS, quotaFrom, quotaLabel, PODCAST_EPISODES, RECORDING_MAX_SEC, SCAN_PAGE_READS } from "./ai";
 
 describe("AI quotas", () => {
-  it("matches the plan: 15 flashcard sets, 3 mindmaps, 3 quizzes, 20 chat questions, 5 sets of study notes, 10 page reads, 3 podcast episodes and 3 recordings a day, tries capped at 3x", () => {
+  it("matches the plan: 15 flashcard sets, 3 mindmaps, 3 quizzes, 20 chat questions, 5 sets of study notes, 10 page reads, 3 podcast episodes and 3 recordings a day, tries capped at 3x (recordings: 2 spare)", () => {
     expect(DAILY_LIMITS).toEqual({ flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: 10, podcast: 3, audio: 3 });
-    expect(DAILY_ATTEMPTS).toEqual({ flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: 30, podcast: 9, audio: 9 });
+    expect(DAILY_ATTEMPTS).toEqual({ flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: 30, podcast: 9, audio: 5 });
     expect(SCAN_PAGE_READS).toBe(10);
     expect(PODCAST_EPISODES).toBe(3);
   });

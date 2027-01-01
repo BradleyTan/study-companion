@@ -75,6 +75,12 @@ describe("runTranscription", () => {
     expect(await runTranscription(audio, budget().b)).toEqual({ ok: false, reason: "busy", retryAfterSec: 600 });
     expect(await runTranscription(audio, budget({ deny: ["whisper-large-v3", "whisper-large-v3-turbo"] }).b)).toMatchObject({ ok: false, reason: "allowance" });
   });
+  it("calls a file Groq can't decode a bad file, without trying the second model", async () => {
+    const fetchMock = vi.fn(async () => reply({ error: { message: "could not process file" } }, 400));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await runTranscription(audio, budget().b)).toMatchObject({ ok: false, reason: "bad_file" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it("fails on server errors without logging, and stops when cancelled", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({}, 500)));
     expect(await runTranscription(audio, budget().b)).toMatchObject({ ok: false, reason: "failed" });

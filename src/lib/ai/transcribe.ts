@@ -14,6 +14,9 @@ import type { AiBudget } from "./run";
 /** Groq's hourly audio limit clears within the hour; a wait longer than that means the day's is spent. */
 export const AUDIO_DAILY_RETRY_SEC = 3600;
 
+/** The speech model couldn't decode the file (HTTP 400/415): the file's fault, so no second model is tried (QA F3). */
+export class AudioUnreadable extends Error {}
+
 /** A 429 from the speech endpoint: the daily allowance (skip the model today) or the hourly one (busy). */
 export class AudioRateLimited extends Error {
   constructor(public retryAfterSec: number | null, public daily: boolean) { super("rate limited"); }
@@ -81,6 +84,7 @@ export async function callGroqTranscription(key: string, model: string, audio: A
     throw new AiUnavailable("network");
   }
   if (res.status === 429) throw audioRateLimitFrom(res.status, res.headers);
+  if (res.status === 400 || res.status === 415) throw new AudioUnreadable(`HTTP ${res.status}`);
   // Never log the request (it holds the student's voice); the status is enough.
   if (!res.ok) throw new AiUnavailable(`HTTP ${res.status}`);
   let json: unknown;
@@ -113,7 +117,7 @@ export function fakeTranscript(durationSec: number): Transcript {
 
 export type TranscribeOutcome =
   | { ok: true; transcript: Transcript; model: string }
-  | { ok: false; reason: "allowance" | "busy" | "failed" | "not_configured"; retryAfterSec: number | null };
+  | { ok: false; reason: "allowance" | "busy" | "failed" | "not_configured" | "bad_file"; retryAfterSec: number | null };
 
 /**
  * Transcribes one recording: whisper-large-v3, then whisper-large-v3-turbo when the first is out of
@@ -144,6 +148,7 @@ export async function runTranscription(audio: AudioInput, budget: AiBudget, opts
         if (e.sent) await budget.addTokens("groq", model, Math.ceil(Math.max(10, opts.claimedSec ?? 600))).catch(() => {});
         throw e;
       }
+      if (e instanceof AudioUnreadable) return { ok: false, reason: "bad_file", retryAfterSec: null };
       if (e instanceof AudioRateLimited) {
         if (e.daily) await budget.exhausted?.("groq", model).catch(() => {});
         else busy = busy === undefined || busy === null ? e.retryAfterSec : e.retryAfterSec === null ? busy : Math.min(busy, e.retryAfterSec);

@@ -50,7 +50,7 @@ function readDuration(url: string): Promise<number | null> {
 
 export function messageFor(r: Exclude<RecordingResult, { status: "made" }>): { emoji: string; text: string; retry: boolean } {
   switch (r.status) {
-    case "limit": return { emoji: "🌙", text: `You've made ${r.quota.limit} notes from recordings today. More tomorrow.`, retry: false };
+    case "limit": return { emoji: "🌙", text: r.quota.left === 0 ? `You've made ${r.quota.limit} notes from recordings today. More tomorrow.` : "You've had all of today's tries at notes from recordings. More tomorrow.", retry: false };
     case "allowance": return { emoji: "🌙", text: "StudyNest's free listening time is used up for today. Try again tomorrow.", retry: false };
     case "busy": {
       const min = Math.max(1, Math.ceil((r.retryAfterSec ?? 60) / 60));
@@ -136,7 +136,9 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
       setElapsed(s);
       if (s >= RECORDING_MAX_SEC) { setNote("We stopped at 10 minutes."); stopRecording(); }
     }, 250);
-    return () => clearInterval(t);
+    // A background tab may slow the interval down: a timeout for the time left stops it on time too (QA F6).
+    const stop = setTimeout(() => { setNote("We stopped at 10 minutes."); stopRecording(); }, Math.max(0, (RECORDING_MAX_SEC - seconds()) * 1000));
+    return () => { clearInterval(t); clearTimeout(stop); };
   }, [phase, seconds, stopRecording]);
 
   // Leaving the page mid-recording frees the microphone.
@@ -147,6 +149,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
   }, [releaseMic]);
 
   function reset() {
+    if (canRecord()) setTab("record");
     setPhase((p) => { if (p.kind === "ready") URL.revokeObjectURL(p.clip.url); return { kind: "choose" }; });
     setFileErr(null);
     setNameErr(null);
@@ -245,10 +248,9 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     if (!n) { setNameErr("Give the recording a name."); play("boop"); return; }
     setNameErr(null);
     play("click");
-    const durationSec = Math.max(1, Math.min(RECORDING_MAX_SEC, Math.round(clip.durationSec * 100) / 100));
     setPhase({ kind: "making", step: "upload" });
     const fail = (text: string) => { play("boop"); setPhase({ kind: "error", text }); };
-    const started = await startRecordingUpload({ subjectId, ext: clip.ext, size: clip.blob.size, durationSec }).catch(() => null);
+    const started = await startRecordingUpload({ subjectId, ext: clip.ext, size: clip.blob.size }).catch(() => null);
     if (!started) return fail("That upload didn't go through. Check your connection and try again.");
     if (!started.ok) return fail(started.error);
     setQuota(started.quota);
@@ -260,8 +262,6 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
       if (error) return fail("That upload didn't go through. Check your connection and try again.");
     } else {
       const form = new FormData();
-      form.set("uploadId", up.uploadId);
-      form.set("fileName", `recording.${clip.ext}`);
       form.set("file", clip.blob, `recording.${clip.ext}`);
       const res = await uploadDemoRecording(form).catch(() => null);
       if (!res || !res.ok) return fail(res && !res.ok ? res.error : "That upload didn't go through. Try again.");
@@ -276,7 +276,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
       const res = await fetch("/api/recording", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subjectId, uploadId: up.uploadId, ext: clip.ext, name: n, durationSec }),
+        body: JSON.stringify({ subjectId, name: n }),
         signal: ctrl.signal,
       });
       body = await res.json().catch(() => null);
@@ -357,7 +357,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
         <div className="w-full max-w-sm"><ProgressBar value={s / RECORDING_MAX_SEC} /></div>
         <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={togglePause}>{phase.paused ? "Resume" : "Pause"}</Button>
-          <Button variant="primary" onClick={() => stopRecording()} data-testid="stop-recording">Stop</Button>
+          <Button variant="primary" sound={null} onClick={() => stopRecording()} data-testid="stop-recording">Stop</Button>
         </div>
       </div>
     );
@@ -399,7 +399,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     );
   } else if (phase.kind === "made") {
     const r = phase.result;
-    title = "Your note is ready 🎉";
+    title = "🎉 Your note is ready";
     body = (
       <div className="flex flex-col gap-3" data-testid="recording-made">
         <p><strong>Recording: {r.title}</strong></p>

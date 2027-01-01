@@ -49,12 +49,13 @@ test.describe("phone, 375 px, dark mode", () => {
 
   test("Make notes: header buttons, both tabs, a message and the ready step fit with no sideways scroll", async ({ page }) => {
     await subjectWithNote(page, "Biology");
-    // Phone: the two buttons sit on one row under the "Notes" heading.
+    // Phone: the header buttons sit under the "Notes" heading (they may wrap onto two rows) and stay inside 375 px.
     const make = page.getByTestId("make-notes");
     const add = page.getByRole("button", { name: "+ New note" });
     const [mb, ab, hb] = await Promise.all([make.boundingBox(), add.boundingBox(), page.getByRole("heading", { name: "Notes", exact: true }).boundingBox()]);
-    expect(Math.abs(mb!.y - ab!.y)).toBeLessThan(4);
     expect(mb!.y).toBeGreaterThan(hb!.y);
+    expect(ab!.y).toBeGreaterThan(hb!.y);
+    expect(Math.max(mb!.x + mb!.width, ab!.x + ab!.width)).toBeLessThanOrEqual(375);
     expect(mb!.height).toBeGreaterThanOrEqual(44);
     await expectNoHorizontalScroll(page);
 

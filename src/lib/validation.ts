@@ -285,21 +285,16 @@ export const renamePodcastInput = z.object({
 });
 
 // ---- Notes from a recording (docs/design/screens/recording-notes.md) ------------------------
-const audioExt = z.enum(["mp3", "m4a", "wav", "webm", "ogg", "flac"]);
-/** Step 1: a one-time upload target for the audio (the server checks the quota first). */
+/** Step 1: a one-time upload target for the audio (the server checks the quota and space first). */
 export const recordingUploadInput = z.object({
   subjectId: id,
-  ext: audioExt,
+  /** What the browser says it is, for the upload's content type only: the server checks the bytes. */
+  ext: z.enum(["mp3", "m4a", "wav", "webm", "ogg", "flac"]),
   size: z.number().int().positive().max(25 * 1024 * 1024, "That file is over 25 MB."),
-  /** The length the browser read (seconds). Checked again against the speech model's answer. */
-  durationSec: z.number().positive().max(600.99, "Notes from a recording work with up to 10 minutes."),
 });
-/** Step 2: transcribe the uploaded audio and save the note. */
+/** Step 2: transcribe the student's waiting recording and save the note. Its length is measured by the server. */
 export const makeRecordingInput = z.object({
   subjectId: id,
-  uploadId: id,
-  ext: audioExt,
   name: z.string().trim().min(1, "Give the recording a name.").max(80, "Keep the name under 80 characters."),
-  durationSec: z.number().positive().max(600.99, "Notes from a recording work with up to 10 minutes."),
 });
 export type MakeRecordingInput = z.infer<typeof makeRecordingInput>;

@@ -10,7 +10,7 @@ No new colour tokens, sounds, fonts or libraries. Built from existing primitives
 
 ## 0. Rules this design follows
 
-- **Listening time is scarce.** Groq's free plan allows each speech model about **2 hours of audio a day and 30 minutes an hour, shared by every student**. So recordings are short (up to **10 minutes**), each student has a small daily allowance, and nothing is sent twice (the same file again is free).
+- **Listening time is scarce.** Groq's free plan allows each speech model about **2 hours of audio a day and 30 minutes an hour, shared by every student**. So recordings are short (up to **10 minutes**), each student has a small daily allowance, and the server measures each file's real length before anything is sent.
 - **Nothing is kept but the words.** The audio is uploaded only so the server can send it to the speech model. It is deleted straight after, whatever happens. No audio files stay in Storage; the note keeps the text.
 - **The text is the student's to fix.** The speech model mishears some words (names, formulas, accents, noisy rooms). The note says so on its first line and is fully editable.
 - **Honest progress.** The student sees each step: uploading, writing out what was said, writing the summary.
@@ -22,8 +22,8 @@ No new colour tokens, sounds, fonts or libraries. Built from existing primitives
 | Limit | Value | Notes |
 |---|---|---|
 | Recordings per student per local day | **3** | One successful transcript uses one. `QuotaChip`: "2 of 3 left today". `AiKind` `"audio"`, `RECORDINGS_PER_DAY` in `src/lib/limits/ai.ts` (the one place to change it). |
-| Tries per student per day | **9** (3×, like the others) | A failed try gives the recording back but still counts as a try. |
-| Longest recording | **10 minutes** | In-app recording stops itself at 10:00. An uploaded file over 10 minutes is refused before upload. |
+| Tries per student per day | **5** (2 spare) | A failed try gives the recording back but still counts as a try. Fewer spare tries than other features because one try can spend 10 minutes of the app's shared listening time. |
+| Longest recording | **10 minutes** | In-app recording stops itself at 10:00. An uploaded file over 10 minutes is refused before upload, and the server measures the real length again before sending it. |
 | Biggest file | **25 MB** | Groq's free-plan file limit. |
 | App-wide | `whisper-large-v3` stops itself at **90 requests / 6,600 audio seconds** (1 h 50 min) a day, then `whisper-large-v3-turbo` with the same caps (separate free allowance). Groq's own limits: 100 requests, 7,200 audio seconds a day and 1,800 an hour per model. | When both are used up for the day: "the free listening time is used up for today". When Groq's hourly limit is hit: "busy, try again in about N minutes" (no "tomorrow"). |
 | Summary | one `openai/gpt-oss-120b` request per recording, from the app-wide budget it shares with quizzes, chat, mindmaps, notes and podcasts. | If the summary can't be made, the note is still saved with the transcript, and the go is still used (the listening was the scarce part). |

@@ -26,6 +26,8 @@ describe("sniffAudio", () => {
     expect(sniffAudio(bytes("RIFF", [0, 0, 0, 0], "AVI "))).toBeNull();
     expect(sniffAudio(bytes([0xff, 0xd8, 0xff, 0xe0]))).toBeNull(); // JPEG
     expect(sniffAudio(new Uint8Array(4))).toBeNull();
+    expect(sniffAudio(bytes([0, 0, 0, 0x18], "ftypheic"))).toBeNull(); // iPhone photo
+    expect(sniffAudio(bytes([0xff, 0xff, 0xff, 0xff]))).toBeNull(); // sync bits but no valid frame
   });
 });
 

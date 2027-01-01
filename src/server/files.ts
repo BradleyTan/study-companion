@@ -36,7 +36,9 @@ export async function removeFiles(user: CurrentUser, paths: string[]) {
   if (!mine.length) return;
   if (user.demo) return mine.forEach((p) => store.files.delete(p));
   const db = await createSupabaseServerClient();
-  await db.storage.from(BUCKET).remove(mine);
+  const { error } = await db.storage.from(BUCKET).remove(mine);
+  // Logged (never the paths' contents); the daily sweep catches a recording left behind.
+  if (error) console.error("storage remove", error.message);
 }
 
 export async function signedDownloadUrl(user: CurrentUser, path: string, fileName: string): Promise<string | null> {
@@ -93,27 +95,42 @@ export async function removeSourceFolder(user: CurrentUser, sourceId: string) {
 }
 
 // ---- Notes from a recording (recording-notes.md): audio waits here only until it's written out --
-// <user>/recordings/<uploadId>.<ext>. The server deletes it straight after transcribing (success or
-// not); anything older than RECORDING_STALE_MS (an upload nobody finished) goes on the next start.
+// One path per student, <user>/recordings/current, so at most one recording (≤ 25 MB) is ever
+// stored per student however many upload targets are asked for (security review RN-2): a signed
+// upload never overwrites, and each new start removes the old file first. The server deletes it
+// straight after reading it (success or not); the daily cron sweeps anything older than an hour.
 
-export const RECORDING_STALE_MS = 30 * 60_000;
+export const RECORDING_STALE_MS = 60 * 60_000;
 
-export function recordingPath(userId: string, uploadId: string, ext: string): string {
-  return `${userId}/recordings/${uploadId}.${ext}`;
+export function recordingPath(userId: string): string {
+  return `${userId}/recordings/current`;
 }
 
-/** Removes the student's leftover recordings older than RECORDING_STALE_MS. */
-export async function removeStaleRecordings(user: CurrentUser, now = Date.now()) {
-  const prefix = `${user.id}/recordings/`;
-  if (user.demo) {
-    // Demo mode keeps no upload times: leftovers are simply cleared (one recording at a time).
-    for (const k of [...store.files.keys()]) if (k.startsWith(prefix)) store.files.delete(k);
-    return;
+/** Removes the student's waiting recording, if any (before a new upload target is handed out). */
+export async function removeRecording(user: CurrentUser) {
+  await removeFiles(user, [recordingPath(user.id)]);
+}
+
+/**
+ * Daily sweep (RN-3), with the secret key: every student's waiting recording older than
+ * RECORDING_STALE_MS, i.e. an upload nobody finished. Returns how many were removed.
+ */
+export async function sweepStaleRecordings(now = Date.now()): Promise<number> {
+  const db = createSupabaseAdminClient().storage.from(BUCKET);
+  let removed = 0;
+  for (let offset = 0; offset < 100_000; offset += 1000) {
+    const { data: folders, error } = await db.list("", { limit: 1000, offset });
+    if (error) throw new Error(`sweep list: ${error.message}`);
+    for (const f of folders ?? []) {
+      if (!f.name || f.id) continue; // folders only (files have an id)
+      const { data } = await db.list(`${f.name}/recordings`, { limit: 100 });
+      const old = (data ?? []).filter((o) => o.name && (!o.created_at || now - Date.parse(o.created_at) > RECORDING_STALE_MS)).map((o) => `${f.name}/recordings/${o.name}`);
+      if (!old.length) continue;
+      const { error: rmError } = await db.remove(old);
+      if (rmError) throw new Error(`sweep remove: ${rmError.message}`);
+      removed += old.length;
+    }
+    if (!folders || folders.length < 1000) break;
   }
-  const db = await createSupabaseServerClient();
-  const { data } = await db.storage.from(BUCKET).list(prefix.slice(0, -1), { limit: 100 });
-  const old = (data ?? [])
-    .filter((f) => f.name && (!f.created_at || now - Date.parse(f.created_at) > RECORDING_STALE_MS))
-    .map((f) => `${prefix}${f.name}`);
-  if (old.length) await db.storage.from(BUCKET).remove(old);
+  return removed;
 }

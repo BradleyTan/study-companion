@@ -34,9 +34,11 @@ export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3
 
 /**
  * Tries per student per local day, failed ones included. A failed generation gives the go
- * back, but it still used the shared allowance, so retries can't be endless.
+ * back, but it still used the shared allowance, so retries can't be endless. Recordings get only
+ * 2 spare tries (security review RN-5): a try can spend up to 10 minutes of the app's shared
+ * listening time, so 5 × 600 s is at most 45% of one Whisper model's day.
  */
-export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3, audio: RECORDINGS_PER_DAY * 3 };
+export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3, audio: RECORDINGS_PER_DAY + 2 };
 
 /**
  * App-wide daily budget per model, kept below the free plan's limits so students get a

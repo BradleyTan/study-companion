@@ -40,6 +40,18 @@ export function audioExtFromMime(mime: string): AudioExt | null {
 
 const ascii = (b: Uint8Array, at: number, len: number) => String.fromCharCode(...b.subarray(at, at + len));
 
+const PICTURE_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "avif", "avis"]);
+
+/** An MPEG audio frame header at `at`: sync, a valid version, layer, bitrate and sample rate. */
+function isMpegFrame(b: Uint8Array, at: number): boolean {
+  if (b.byteLength < at + 4 || b[at] !== 0xff || (b[at + 1] & 0xe0) !== 0xe0) return false;
+  const version = (b[at + 1] >> 3) & 3;
+  const layer = (b[at + 1] >> 1) & 3;
+  const bitrate = b[at + 2] >> 4;
+  const rate = (b[at + 2] >> 2) & 3;
+  return version !== 1 && layer !== 0 && bitrate !== 0 && bitrate !== 15 && rate !== 3;
+}
+
 /**
  * What the file really is, from its first bytes; null when it isn't one of the accepted formats.
  * MP3: an ID3 tag or an MPEG audio frame sync. M4A: an ISO media `ftyp` box. WAV: RIFF/WAVE.
@@ -48,8 +60,10 @@ const ascii = (b: Uint8Array, at: number, len: number) => String.fromCharCode(..
 export function sniffAudio(bytes: Uint8Array): AudioExt | null {
   if (bytes.byteLength < 12) return null;
   if (ascii(bytes, 0, 3) === "ID3") return "mp3";
-  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) !== 0) return "mp3"; // frame sync, layer I–III
-  if (ascii(bytes, 4, 4) === "ftyp") return "m4a";
+  if (isMpegFrame(bytes, 0)) return "mp3";
+  // ISO media: audio brands only (not HEIC/AVIF pictures; MP4 video brands are shared with audio,
+  // and the server's length check and Groq only read the audio track).
+  if (ascii(bytes, 4, 4) === "ftyp") return PICTURE_BRANDS.has(ascii(bytes, 8, 4)) ? null : "m4a";
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WAVE") return "wav";
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return "webm";
   if (ascii(bytes, 0, 4) === "OggS") return "ogg";
