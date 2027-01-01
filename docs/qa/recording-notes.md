@@ -192,3 +192,70 @@ New QA test files:
 
 ## For the re-test
 Fix LR-1, LR-2, LR-3/LR-4 and LR-10. Then remove `test.fail` / `it.fails` from the matching tests, and re-run the Vitest and e2e suites above.
+
+---
+
+# QA re-test: long recordings (LR-1 to LR-16, and the security fixes)
+
+**Result: PASS** (2027-01-01) for `c97a66c` (QA fixes) plus `a25921d` (security fixes) on `claude/project-thread-v4367z`. I changed no application code and committed nothing. The security engineer was editing some files in parallel (`src/server/files.ts`, `src/app/api/keep-awake/route.ts`, `supabase/tests/05_grants.sql`, not yet committed). My last runs used the working tree as it was then.
+
+All four blocking findings (LR-1, LR-2, LR-3/LR-4, LR-10) are fixed and tested, and so are the lower ones. Two new Low findings are left for follow-up (RT-1, RT-2). Neither blocks sign-off.
+
+## Automated
+| Suite | Result |
+|---|---|
+| `tsc --noEmit` | Clean |
+| `eslint .` | Clean |
+| Vitest (full) | **999 passed, 0 failed** (73 files). No `it.fails` left. |
+| e2e: `recording.spec.ts`, `recording-qa.spec.ts`, `recording-long.spec.ts`, `recording-long-qa.spec.ts`, new `recording-long-retest-qa.spec.ts`, `feedback-qa.spec.ts` (desktop and Pixel 7, fresh production build on port 3100, demo mode) | **98 passed, 16 skipped, 0 failed**. The skips are fake-microphone, desktop-only and phone-context tests, by design. No `test.fail` left. |
+
+New QA test files:
+- `e2e/recording-long-retest-qa.spec.ts`, 9 tests. Reload and the previous id, wrong files refused, resume from the right part, another computer, phone + M4A, phone + WAV, the header pill at 375 and 412 px, a slow connection, and laptop sleep.
+- `src/server/recording-job.retest.qa.test.ts`, 7 tests. No double refunds across tabs, the part lock, reload mid-part, a lock that runs out, and a duplicated tab.
+- `src/server/recording-job.targets.qa.test.ts`, 1 test. The 25th upload target in 24 hours is refused with "Try again tomorrow"; a target from yesterday doesn't count.
+
+## Findings re-tested
+| ID | Result | How |
+|---|---|---|
+| LR-1 sleep while recording | **Fixed** | e2e: 11 minutes recorded, then a 25-minute `page.clock` jump, then 1 more minute. The clock reads 12:xx, not 37:xx, and the clip says "12:xx recorded · 2 parts". Make notes writes it out and finishes, with no validation text. The old 25-minute jump test passes too. The server caps each part's claimed length at 675 s and measures the part itself (unit test). |
+| LR-2 header at 375 px | **Fixed** | The pill is compact under 640 px: "n/3", or "⏳" while waiting. It is at least 44 × 44, the Menu button stays inside the screen, and there's no sideways scroll at 375 or 412 px, in both states, in both projects. The accessible name is unchanged, and axe is clean. |
+| LR-3 duplicated tab / LR-4 two page loads | **Fixed** | Unit tests. Stop from two tabs, the daily clean-up and two page loads, all at once on a day-stale job, refund once and write one note line. Stop racing the final summary: one of them wins, the go is kept and nothing extra is refunded. Cancel racing a page load and Stop on a stale upload: one go back. Two tabs finishing together: one "done", settled once. A duplicated tab: the part goes to Groq once. |
+| LR-5 Stop racing a part | Fixed (narrower) | The note is saved only if the job row still exists. A tiny window remains between that check and the save. |
+| LR-6 sliver parts | Fixed | QA `it.fails` flipped, passes. |
+| LR-7 abandoned upload blocks | Fixed | Replaced after 2 quiet minutes; closing on an upload error cancels it (developer test). |
+| LR-8 big WAV metadata | Fixed | Chunks are walked with small reads (QA test flipped). |
+| LR-9 invisible confirm | Fixed | The confirm closes before the cancel request. The cancel e2e passes. |
+| LR-10 open tab misses a new job | **Fixed** | QA e2e flipped, passes in both projects. |
+| LR-11 Storage | Fixed | A file keeps at most 2 parts in Storage. One upload target at a time, only after the part before it is seen in Storage at a size the job may hold. Recordings made here are capped at 64 MB. e2e "slow connection": 3 s per upload, never two at once, in the order 0, 1, 2. |
+| LR-12 window summary lost | Fixed | Developer test. |
+| LR-13 read error loses a part | Fixed | 3 tries for a recording made here; a file's part is asked for again. |
+| LR-14 slow upload cancelled | Fixed | 30 minutes, and every confirmed part touches the job. |
+| LR-15 privacy copy | Fixed | Parts over a day old are swept; the privacy wording is updated (for the security engineer). |
+| LR-16 "Paused" while a tab still drives | Fixed | During an "allowance" wait the driver stays fresh for 11 minutes. |
+
+## The developer's "for QA first" list
+| Check | Result |
+|---|---|
+| Tab closed (reload) mid-job with an uploaded file, then the file chosen again | **Pass.** After a reload the page claims the job at once with the previous page's id (the same test fails when that id is removed, so it really exercises the fix). Refused with "That isn't the same file. Choose “lecture.wav” (25:00) to carry on.": same name but another size; same name and same size but another length (16 kHz, 12:30); same bytes but another name. The right file carries on from part 3. The finished note has "⏱ 10:00" and "⏱ 20:00" exactly once each, so no part was written twice. |
+| Another computer | Pass. Continue writes out the 2 parts waiting in Storage, asks for the file, then finishes. |
+| Phone + M4A | Pass. A job made from an M4A on a computer can't be picked up on a phone: "On a phone, long recordings need to be MP3 or WAV. Carry on from a computer, or stop and keep what's written." Stop still works, with no sideways scroll. A WAV job is picked up on a phone and finishes; the button is at least 44 px. |
+| Laptop sleep while recording (`page.clock`) | Pass (see LR-1). |
+| Header pill at 375 px (and 412 px) while waiting | Pass (see LR-2). Waiting was simulated by rewriting the part answer to "busy, 5 minutes". |
+| Reload mid-part: the lock and the previous driver id | Pass. Unit test: with the old page's request still at Groq, the reloaded page (new id, previous = old id) is told "progress" and Groq is not called again. When the old request ends, the new page writes the next part, and the old id gets `other_tab`. A lock left by a request that died runs out and the part is then written. |
+| No double refunds across tabs | Pass (see LR-3/LR-4). |
+| Slow connection: one part at a time | Pass (see LR-11). |
+| "Try again tomorrow" after 24 targets | **Server pass, screen fail (RT-1).** |
+| 10-minute flow (regression) | Pass. `recording.spec.ts` and `recording-qa.spec.ts` are all green. |
+
+## New findings
+| ID | Severity | Where | What, and how to reproduce |
+|---|---|---|---|
+| RT-1 | Low | `src/components/recording/upload-part.ts:13-18` (`uploadOnce` returns only true or false), `recording-dialog.tsx` upload-failed step, `job-provider.tsx` `topUp` loop | **The "Try again tomorrow" message never reaches the student.** After 24 targets in 24 hours, `recordingPartUpload` returns `{ ok: false, error: "You've uploaded a lot of recording parts today. Try again tomorrow." }` (tested in `recording-job.targets.qa.test.ts`). The client drops the text. The dialog says "We couldn't upload part N. Check your connection and try again." with Try again. For a file job, the strip says "We couldn't upload the next part. Trying again…" and the driver keeps retrying (backing off to once a minute) until the job goes stale. Each retry logs another target. Normal use stays well under 24 (at most 16 parts, plus retries), so it's rare. **Fix idea:** have `uploadPart` return the server's error, show it, and stop retrying on that one. Demo mode skips the limit, so this can't be shown in e2e. |
+| RT-2 | Low | `job-provider.tsx` (the previous id is kept in sessionStorage, which a duplicated tab copies) | **A duplicated tab takes the job from a tab that is still driving.** No double send or double refund happens: the part lock and the conditional delete hold, and a duplicated-tab probe finished with each part written once. But for an uploaded file, if the duplicate takes over before the next part is uploaded, it asks for the file again. Meanwhile the original tab, which has the file, shows "on another tab" for up to 90 s before its Continue works. It's confusing, but recoverable. |
+
+Observation (by design, security LR-S1): a part that's with Groq when Stop is pressed now counts as used listening time.
+
+## Not covered
+- Real Supabase Storage (0-byte placeholders, `list` sizes, signed targets), the 24-target limit end to end, and RLS: demo mode only. RLS and grants are with the security engineer.
+- Real Groq busy or "used up" answers in a browser (simulated by rewriting the answer), and real laptop sleep, MediaRecorder rotation gaps and phone screen lock.
+- The Playwright MCP wasn't available; I explored by hand with scripted Playwright probes (a duplicated tab through `window.open`, and the previous-id check with the id removed).

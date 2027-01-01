@@ -1,5 +1,5 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
-import { sweepStaleRecordings } from "@/server/files";
+import { emptyRecordingFiles, sweepStaleRecordings } from "@/server/files";
 import { sweepStaleRecordingJobs } from "@/server/recording-job";
 import { supabaseRepo } from "@/server/repo/supabase";
 import { isAuthorizedCron, pingDatabase } from "@/server/keep-awake";
@@ -28,7 +28,8 @@ export async function GET(request: Request) {
         return (data ?? []).map((r) => ({ userId: r.user_id as string }));
       },
       (userId) => supabaseRepo(admin, userId, () => admin),
-      async (paths) => { if (paths.length) { const { error } = await admin.storage.from("sources").remove(paths); if (error) throw new Error(error.message); } },
+      // Placeholders, not deletes: a stopped job's upload targets may still be live (security LR-S8).
+      async (paths) => { if (paths.length) await emptyRecordingFiles(paths); },
     ).catch((e) => { console.error("recording job sweep", e instanceof Error ? e.message : e); return null; });
     const swept = await sweepStaleRecordings().catch((e) => { console.error("recording sweep", e instanceof Error ? e.message : e); return null; });
     return Response.json({ ok: true, pings, swept, stoppedJobs }, { headers: HEADERS });

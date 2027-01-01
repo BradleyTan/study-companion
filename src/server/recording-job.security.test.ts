@@ -21,6 +21,16 @@ vi.mock("./files", async (orig) => {
     createSignedUpload: async (_user: unknown, path: string) => { signed.push(path); return { path, token: `t-${signed.length}` }; },
     readFile: async (_user: unknown, path: string) => store.files.get(path) ?? null,
     removeFiles: async (_user: unknown, paths: string[]) => { for (const p of paths) store.files.delete(p); },
+    // What Storage's listing would say for the job's folder (re-review of LR-S3: the real size check).
+    recordingPartSizes: async (user: { id: string }, jobId: string) => {
+      const folder = `${user.id}/recordings/${jobId}/`;
+      const sizes = new Map<number, number>();
+      for (const [path, bytes] of store.files) {
+        const m = path.startsWith(folder) ? /^part-(\d{2})$/.exec(path.slice(folder.length)) : null;
+        if (m && bytes.byteLength > 0) sizes.set(Number(m[1]), bytes.byteLength);
+      }
+      return sizes;
+    },
   };
 });
 const jobs = await import("./recording-job");
@@ -155,5 +165,33 @@ describe("LR-S3: upload targets can't park more than the job's cap in Storage", 
     // Signed upload tokens live 2 hours and can't be revoked; Cancel gives the go back. Today: 80
     // targets (5 tries x 16), i.e. up to 2 GB, twice the free plan's whole Storage.
     expect(signed.length * 25).toBeLessThanOrEqual(128);
+  });
+});
+
+describe("LR-S3 re-review: the server checks what was really uploaded", () => {
+  it("a part far bigger than claimed stops the job before another target is handed out, and its audio is deleted", async () => {
+    demoUser = false;
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "Lecture", ext: "webm", parts: Array.from({ length: 16 }, () => ({ sec: 450, size: 1_000_000 })) });
+    if (!s.ok || s.result.status !== "started") throw new Error(JSON.stringify(s));
+    const id = s.result.job.id;
+    expect((await jobs.recordingPartUpload({ jobId: id, index: 0, size: 1_000_000 })).ok).toBe(true);
+    // The student uploads 20 MB with a target for a part that claimed 1 MB.
+    store.files.set(recordingPartPath(repo.userId, id, 0), new Uint8Array(20 * 1024 * 1024));
+    const next = await jobs.recordingPartUpload({ jobId: id, index: 1, size: 1_000_000 });
+    expect(next.ok).toBe(false);
+    expect(await repo.getRecordingJob()).toBeNull();
+    expect(store.files.has(recordingPartPath(repo.userId, id, 0))).toBe(false);
+    expect(signed.length).toBe(1);
+  });
+
+  it("the browser's word that a part uploaded isn't enough", async () => {
+    demoUser = false;
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "Lecture", ext: "webm", parts: [{ sec: 450, size: 1_000_000 }, { sec: 450, size: 1_000_000 }] });
+    if (!s.ok || s.result.status !== "started") throw new Error(JSON.stringify(s));
+    await jobs.recordingPartUpload({ jobId: s.result.job.id, index: 0, size: 1_000_000 });
+    expect((await jobs.recordingPartUploaded({ jobId: s.result.job.id, index: 0 })).ok).toBe(false);
+    expect((await jobs.finishRecordingUpload({ jobId: s.result.job.id })).ok).toBe(false);
   });
 });

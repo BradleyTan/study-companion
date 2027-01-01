@@ -53,7 +53,7 @@ export async function removeFiles(user: CurrentUser, paths: string[]) {
  * taken, so an old upload target can't fill it again; readers treat 0 bytes as missing. The daily
  * clean-up removes placeholders once every target that could have written there has run out.
  */
-async function emptyRecordingFiles(paths: string[]) {
+export async function emptyRecordingFiles(paths: string[]) {
   const db = createSupabaseAdminClient().storage.from(BUCKET);
   for (const path of paths) {
     const { error } = await db.upload(path, new Uint8Array(0), { upsert: true, contentType: "audio/wav" });

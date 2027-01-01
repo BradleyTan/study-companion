@@ -104,7 +104,8 @@ select pg_temp.check(not has_function_privilege('authenticated', 'public.ai_audi
 select pg_temp.check((select bool_and(not prosecdef and proconfig @> array['search_path=""']) from pg_proc where proname in ('ai_audio_reserve', 'ai_audio_refund')), 'listening-time functions are SECURITY INVOKER with an empty search_path');
 select pg_temp.check(not has_function_privilege('anon', 'public.ai_audio_reserve(uuid, date, integer, integer)', 'execute')
   and not has_function_privilege('anon', 'public.ai_audio_refund(uuid, date, integer)', 'execute')
-  and has_function_privilege('service_role', 'public.ai_audio_reserve(uuid, date, integer, integer)', 'execute'), 'only the service role calls the listening-time functions');select pg_temp.check(not has_function_privilege('authenticated', 'public.enforce_podcast_cap()', 'execute'), 'students cannot call the podcast cap trigger function');
+  and has_function_privilege('service_role', 'public.ai_audio_reserve(uuid, date, integer, integer)', 'execute'), 'only the service role calls the listening-time functions');
+select pg_temp.check(not has_function_privilege('authenticated', 'public.enforce_podcast_cap()', 'execute'), 'students cannot call the podcast cap trigger function');
 -- Every table in public has RLS on, and anon can't read or call anything there (the stub grants
 -- like Supabase does by default, so this catches a table or function a migration forgot).
 select pg_temp.check(c.relrowsecurity, 'RLS is on for ' || c.relname)

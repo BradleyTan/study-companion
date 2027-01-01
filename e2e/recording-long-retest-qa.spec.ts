@@ -185,34 +185,73 @@ test.describe("on a phone", () => {
   });
 });
 
-test("375 px: the header pill while waiting for free listening time is an hourglass, 44 px, inside the screen", async ({ browser }) => {
-  test.slow();
-  const context = await browser.newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true });
-  const page = await context.newPage();
-  await openSubject(page, "Pill wait");
-  // The server's answer to the first part is turned into a "busy, wait 5 minutes" answer.
-  await page.route("**/api/recording/part", async (route) => {
-    const res = await route.fetch();
-    const body = await res.json();
-    if (body?.ok && body.result?.job) {
-      body.result = { status: "waiting", job: { ...body.result.job, waitSec: 300, waitReason: "busy" } };
-    }
-    await route.fulfill({ response: res, json: body });
+for (const width of [375, 412]) {
+  test(`${width} px: the header pill is compact ("n/3", then an hourglass while waiting), 44 px, inside the screen`, async ({ browser }) => {
+    test.slow();
+    const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openSubject(page, `Pill ${width}`);
+    // The first answer is passed on as it is (slowly); later ones become "busy, wait 5 minutes".
+    let answers = 0;
+    await page.route("**/api/recording/part", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      answers++;
+      if (answers === 1) await new Promise((r) => setTimeout(r, 4000));
+      else if (body?.ok && body.result?.job) body.result = { status: "waiting", job: { ...body.result.job, waitSec: 300, waitReason: "busy" } };
+      await route.fulfill({ response: res, json: body }).catch(() => {});
+    });
+    const dialog = await startLong(page, "Tiny");
+    await dialog.getByRole("button", { name: "Keep working" }).click();
+    const pill = page.getByTestId("recording-pill");
+    const menuInside = async () => {
+      const menu = (await page.getByRole("button", { name: "Menu" }).boundingBox())!;
+      expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+      const box = (await pill.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      await expectNoHorizontalScroll(page);
+    };
+    await expect(pill).toHaveText(/^\d\/3$/, { useInnerText: true });
+    await expect(pill).toHaveAccessibleName(/^Writing out Tiny, \d of 3 parts$/);
+    await menuInside();
+    await expect(pill).toHaveText("⏳", { useInnerText: true, timeout: 15_000 });
+    await expect(pill).toHaveAccessibleName("Writing out Tiny, waiting for free listening time");
+    await menuInside();
+    await expect(page.getByTestId("job-strip").getByTestId("job-line")).toHaveText(/of 3 parts · carrying on in about 5 min/);
+    await expectNoA11yViolations(page);
+    await context.close();
   });
-  const dialog = await startLong(page, "Tiny");
+}
+
+test("a slow connection: a file's parts go up one at a time, in order, never two at once", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop flow");
+  test.setTimeout(180_000);
+  await openSubject(page, "Slow");
+  // Each part: a target (server action, JSON with its index), then the demo upload (server action,
+  // multipart, whose body Playwright can't read). The upload takes 3 s here.
+  let inFlight = 0;
+  let most = 0;
+  const order: number[] = [];
+  await page.route("**/*", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST" || !req.headers()["next-action"]) return route.fallback();
+    const type = req.headers()["content-type"] ?? "";
+    const m = /^\[\{"jobId":"[^"]+","index":(\d+),"size":\d+\}\]$/.exec(req.postData() ?? "");
+    if (m) order.push(Number(m[1]));
+    if (!type.startsWith("multipart/form-data")) return route.fallback();
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 3000));
+    await route.continue().catch(() => {});
+    inFlight--;
+  });
+  const dialog = await startLong(page, "Dial-up");
+  await expect(dialog.getByTestId("writing-out")).toBeVisible();
   await dialog.getByRole("button", { name: "Keep working" }).click();
-  const pill = page.getByTestId("recording-pill");
-  await expect(pill).toHaveText("⏳", { useInnerText: true });
-  await expect(pill).toHaveAccessibleName("Writing out Tiny, waiting for free listening time");
-  const box = (await pill.boundingBox())!;
-  expect(box.height).toBeGreaterThanOrEqual(44);
-  expect(box.width).toBeGreaterThanOrEqual(44);
-  const menu = (await page.getByRole("button", { name: "Menu" }).boundingBox())!;
-  expect(menu.x + menu.width).toBeLessThanOrEqual(375);
-  await expectNoHorizontalScroll(page);
-  await expect(page.getByTestId("job-strip").getByTestId("job-line")).toHaveText(/of 3 parts · carrying on in about 5 min/);
-  await expectNoA11yViolations(page);
-  await context.close();
+  await expect(page.getByTestId("job-strip")).toBeHidden({ timeout: 90_000 });
+  expect(most).toBe(1);
+  expect(order).toEqual([0, 1, 2]);
 });
 
 test("a laptop that sleeps 25 minutes mid-way through an 11-minute recording: the clock and the parts count only recorded time, and it's made into notes", async ({ page, browserName, isMobile }) => {
