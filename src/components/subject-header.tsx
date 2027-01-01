@@ -40,7 +40,7 @@ export function SubjectHeader({ subject, todayKey }: { subject: Subject; todayKe
         </div>
         {/* Phones: one "⋯" menu keeps the title wide and the red Delete away from the thumb (polish.md P1-3). */}
         <RowMenu
-          className="sm:hidden"
+          className="shrink-0 sm:hidden"
           label={`More for ${subject.name}`}
           items={[
             { label: "Edit subject", onSelect: () => setEditing("all") },
