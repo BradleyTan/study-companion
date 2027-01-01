@@ -127,8 +127,9 @@ test.describe("choosing the file again after the tab closed", () => {
     const page = await other.newPage();
     await page.goto(url);
     const strip = page.getByTestId("job-strip");
-    // Nobody ever drove it and 2 parts wait in Storage: an ordinary Continue first.
-    await expect(strip.getByTestId("continue-job")).toBeVisible();
+    // 2 parts wait in Storage: an ordinary Continue first. If the closed tab had claimed the job, it
+    // counts as driving until its claim goes stale (RECORDING_DRIVER_STALE_MS, 90 s), so allow that.
+    await expect(strip.getByTestId("continue-job")).toBeVisible({ timeout: 100_000 });
     await strip.getByTestId("continue-job").click();
     await expect(strip.getByTestId("choose-file-again")).toBeVisible({ timeout: 30_000 });
     await strip.getByTestId("choose-file-again-input").setInputFiles({ name: "lecture.wav", mimeType: "audio/wav", buffer: LONG });
