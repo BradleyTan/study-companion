@@ -1,5 +1,5 @@
 import "server-only";
-import { aiConfig, cloudflareModelFor, GROQ_MODELS } from "@/lib/ai/providers";
+import { aiConfig, cloudflareModelFor, GROQ_AUDIO_MODELS, GROQ_MODELS } from "@/lib/ai/providers";
 import type { AiBudget } from "@/lib/ai/run";
 import { appBudgetFor, DAILY_LIMITS, quotaFrom, type AiKind, type Quota } from "@/lib/limits/ai";
 import { localDayKey, safeTimeZone } from "@/lib/srs/due";
@@ -30,6 +30,14 @@ export async function appAllowanceLeft(repo: Repo, kind: AiKind, now = new Date(
   const cfg = aiConfig();
   if (!cfg.groqKey) return true;
   const day = utcDay(now);
+  // Recordings: either Whisper model with listening time left (no Cloudflare fallback for audio).
+  if (kind === "audio") {
+    for (const model of GROQ_AUDIO_MODELS) {
+      const b = appBudgetFor("groq", model);
+      if (await repo.appBudgetLeft(day, model, b.requests, b.tokens)) return true;
+    }
+    return false;
+  }
   const groq = appBudgetFor("groq", GROQ_MODELS[kind]);
   if (await repo.appBudgetLeft(day, GROQ_MODELS[kind], groq.requests, groq.tokens)) return true;
   const cfModel = cloudflareModelFor(kind);

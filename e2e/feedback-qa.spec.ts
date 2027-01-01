@@ -198,7 +198,7 @@ test("long file: the page-range fields show in the notes dialog; the note says w
   await page.locator("#file-input").setInputFiles(path.join(__dirname, "fixtures", "very-long-lecture.pdf"));
   await expect(page.getByText("Ready · 60 pages")).toBeVisible({ timeout: 20_000 });
   // No notes yet: the empty box offers Make notes, and the dialog opens on My notes & files (there's a file).
-  await expect(page.getByText("No notes yet. Type your first one, or let us make notes from your lecture files or a web page.")).toBeVisible();
+  await expect(page.getByText("No notes yet. Type your first one, let us make notes from your lecture files or a web page, or record a lecture.")).toBeVisible();
   await page.getByTestId("make-notes").click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog.getByRole("button", { name: "My notes & files" })).toHaveAttribute("aria-pressed", "true");

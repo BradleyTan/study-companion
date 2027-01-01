@@ -139,6 +139,9 @@ h1, h2, h3 { text-wrap: balance; }
 .chip-bad { background: var(--danger); color: var(--on-colour); }
 .chip-busy { background: var(--highlight); color: var(--on-colour); animation: pulse 1.2s ease-in-out infinite; }
 .on-colour { color: var(--on-colour); }
+/* Recording dot (recording-notes.md 3.2); still under reduced motion. */
+.rec-pulse { animation: pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rec-pulse { animation: none; } }
 
 /* ---- motion ---- */
 @keyframes pop { from { transform: scale(0.6) rotate(var(--r, 0deg)); opacity: 0; } }

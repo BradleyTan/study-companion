@@ -66,6 +66,7 @@ select pg_temp.check(exists (select from pg_policy where polrelid = 'public.sour
   and not exists (select from pg_policy where polrelid = 'public.source_pages'::regclass and polcmd <> 'r'), 'source_pages has only a read policy');
 select pg_temp.check(not exists (select from pg_policy where polrelid = 'public.sources'::regclass and polcmd in ('w', '*', 'a')), 'sources has no student insert or update policy (the reading lock is server-written)');
 select pg_temp.check((select 'image/jpeg' = any(allowed_mime_types) and not ('image/svg+xml' = any(allowed_mime_types)) from storage.buckets where id = 'sources'), 'the sources bucket takes JPEG page pictures but never SVG');
+select pg_temp.check((select 'audio/webm' = any(allowed_mime_types) and 'audio/mp4' = any(allowed_mime_types) and not ('text/html' = any(allowed_mime_types)) and not ('video/mp4' = any(allowed_mime_types)) from storage.buckets where id = 'sources'), 'the sources bucket takes recordings (audio) but never HTML or video');
 -- Security review SR-1: the real stored bytes are for the server only (it reads every student's folder).
 select pg_temp.check(has_function_privilege('service_role', 'public.storage_bytes_used(uuid)', 'execute')
   and not has_function_privilege('authenticated', 'public.storage_bytes_used(uuid)', 'execute')

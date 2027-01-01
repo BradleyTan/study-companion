@@ -91,3 +91,29 @@ export async function removeSourceFolder(user: CurrentUser, sourceId: string) {
     if (names.length < 1000) return;
   }
 }
+
+// ---- Notes from a recording (recording-notes.md): audio waits here only until it's written out --
+// <user>/recordings/<uploadId>.<ext>. The server deletes it straight after transcribing (success or
+// not); anything older than RECORDING_STALE_MS (an upload nobody finished) goes on the next start.
+
+export const RECORDING_STALE_MS = 30 * 60_000;
+
+export function recordingPath(userId: string, uploadId: string, ext: string): string {
+  return `${userId}/recordings/${uploadId}.${ext}`;
+}
+
+/** Removes the student's leftover recordings older than RECORDING_STALE_MS. */
+export async function removeStaleRecordings(user: CurrentUser, now = Date.now()) {
+  const prefix = `${user.id}/recordings/`;
+  if (user.demo) {
+    // Demo mode keeps no upload times: leftovers are simply cleared (one recording at a time).
+    for (const k of [...store.files.keys()]) if (k.startsWith(prefix)) store.files.delete(k);
+    return;
+  }
+  const db = await createSupabaseServerClient();
+  const { data } = await db.storage.from(BUCKET).list(prefix.slice(0, -1), { limit: 100 });
+  const old = (data ?? [])
+    .filter((f) => f.name && (!f.created_at || now - Date.parse(f.created_at) > RECORDING_STALE_MS))
+    .map((f) => `${prefix}${f.name}`);
+  if (old.length) await db.storage.from(BUCKET).remove(old);
+}

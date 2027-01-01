@@ -942,6 +942,22 @@ select pg_temp.check((select count(*) from public.timetable_slots where subject_
 select pg_temp.check((select count(*) from public.study_sessions where subject_id is null) = 2, 'study sessions survive subject delete as No subject');
 
 reset role;
+-- Notes from a recording: its own quota row (kind 'audio'), written by the server only.
+insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date, 'audio', 1);
+do $$ begin
+  insert into public.ai_usage (user_id, day, kind, count) values ('aaaaaaaa-0000-0000-0000-000000000001', current_date - 1, 'video', 1);
+  raise exception 'RLS TEST FAILED: unknown quota kind accepted';
+exception when check_violation then null; end $$;
+set role authenticated;
+set request.jwt.claim.sub = 'aaaaaaaa-0000-0000-0000-000000000001';
+select pg_temp.check((select count from public.ai_usage where kind = 'audio') = 1, 'A sees own recording quota');
+do $$ begin
+  insert into public.ai_usage (kind, count) values ('audio', 0);
+  raise exception 'RLS TEST FAILED: student wrote the recording quota';
+exception when insufficient_privilege then null; end $$;
+set request.jwt.claim.sub = 'bbbbbbbb-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from public.ai_usage where kind = 'audio') = 0, 'B cannot see A recording quota');
+reset role;
 -- deleting a user removes their profile
 delete from auth.users where id = 'aaaaaaaa-0000-0000-0000-000000000001';
 select pg_temp.check((select count(*) from public.profiles where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0, 'account delete cascades');

@@ -1,6 +1,6 @@
 // Free-plan AI limits. docs/PLAN.md sections 3b and 4.
 
-export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan" | "podcast";
+export type AiKind = "flashcards" | "mindmap" | "quiz" | "chat" | "notes" | "scan" | "podcast" | "audio";
 
 /**
  * Reading scans and handwritten notes (scan-reading.md section 1): page reads per student per
@@ -16,14 +16,27 @@ export const SCAN_PAGE_READS = 10;
  */
 export const PODCAST_EPISODES = 3;
 
+/**
+ * Notes from a recording (recording-notes.md section 1): recordings per student per local day.
+ * Groq's free speech models allow about 2 hours of audio a day and 30 minutes an hour for the
+ * whole app, so one student's 3 recordings of up to 10 minutes is about a quarter of a model's day.
+ */
+export const RECORDINGS_PER_DAY = 3;
+/** Longest recording (seconds): in-app recording stops here; longer files are refused. */
+export const RECORDING_MAX_SEC = 600;
+/** Biggest audio file: Groq's free-plan limit for one transcription request. */
+export const RECORDING_MAX_BYTES = 25 * 1024 * 1024;
+/** Transcript characters the summary request reads (like study notes); more is sampled evenly. */
+export const SUMMARY_MAX_CHARS = 10_000;
+
 /** Successful, non-cached generations per student per local day. */
-export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS, podcast: PODCAST_EPISODES };
+export const DAILY_LIMITS: Record<AiKind, number> = { flashcards: 15, mindmap: 3, quiz: 3, chat: 20, notes: 5, scan: SCAN_PAGE_READS, podcast: PODCAST_EPISODES, audio: RECORDINGS_PER_DAY };
 
 /**
  * Tries per student per local day, failed ones included. A failed generation gives the go
  * back, but it still used the shared allowance, so retries can't be endless.
  */
-export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3 };
+export const DAILY_ATTEMPTS: Record<AiKind, number> = { flashcards: 45, mindmap: 9, quiz: 9, chat: 60, notes: 15, scan: SCAN_PAGE_READS * 3, podcast: PODCAST_EPISODES * 3, audio: RECORDINGS_PER_DAY * 3 };
 
 /**
  * App-wide daily budget per model, kept below the free plan's limits so students get a
@@ -57,6 +70,12 @@ export const MODEL_BUDGET: Record<string, { requests: number; tokens: number }> 
   // ($0.45/M input, $3.20/M output tokens), so a small cap keeps most of the shared 10,000-neuron
   // free day for the text features' fallback: 12 pages is about a third of it.
   "@cf/qwen/qwen3.8-27b": { requests: 12, tokens: 40_000 },
+  // Notes from a recording (recording-notes.md): Groq's speech models count AUDIO SECONDS, not
+  // tokens, so for these two rows "tokens" holds seconds. Free plan per model: 100 requests and
+  // 7,200 audio seconds a day, 1,800 an hour. The app stops at 6,600 seconds, leaving room for one
+  // more full recording (a request is let in while any budget is left, then settled at its real length).
+  "whisper-large-v3": { requests: 90, tokens: 6_600 },
+  "whisper-large-v3-turbo": { requests: 90, tokens: 6_600 },
 };
 
 /** The app-wide daily budget for one model of a provider (a model's own row wins). */

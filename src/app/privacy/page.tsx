@@ -52,6 +52,14 @@ export default function PrivacyPage() {
           folder so you can check the text against them, and they are deleted with the file, the subject or your account.
           Anything written on a page is treated as study material, never as instructions to the AI.
         </p>
+        <h2>Notes from a recording</h2>
+        <p>
+          When you record in StudyNest or upload an audio file for &ldquo;Notes from a recording&rdquo;, the audio is sent to Groq so its
+          speech model can write out what was said, and the words (not the audio) go to Groq again for the summary. Groq doesn&apos;t use it to
+          train models and may hold it for up to 30 days only to investigate abuse. We delete the audio from our storage straight after
+          it has been written out, whether that worked or not; only the note is kept. The microphone is used only while you press record.
+          Anything said in a recording is treated as study material, never as instructions to the AI.
+        </p>
         <h2>Study notes from a web page</h2>
         <p>
           If you paste a link into &ldquo;Make study notes&rdquo;, our server opens that public page once, as StudyNest, reads its

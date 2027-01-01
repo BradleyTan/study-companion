@@ -2,6 +2,7 @@
 import { normaliseChatReply, type ChatReply } from "../chat/answer";
 import { fakeChat, fakeFlashcards, fakeMindmap, fakeNotes, fakePodcast, fakeQuiz } from "./fake";
 import { normaliseNotes, notesMessages, type StudyNotes } from "./notes";
+import { fakeSummary, normaliseSummary, summaryMessages, type Summary } from "./summary";
 import { normalisePodcastWithStats, podcastMessages, type NormalisedPodcast } from "./podcast";
 import type { PodcastLength } from "../podcast/script";
 import { chatMessages, flashcardMessages, mindmapMessages, quizMessages, type ChatTurn } from "./prompts";
@@ -112,6 +113,21 @@ export function podcastTask(passages: Passage[], opts: { subjectName: string; le
     maxTokens: 3500,
     parse: (json) => normalisePodcastWithStats(json, passages, { length: opts.length, fallbackTitle: opts.fallbackTitle }),
     fake: () => fakePodcast(passages, opts.length),
+    rateLimitWaitSec: 20,
+  };
+}
+
+/**
+ * The summary of a recording's transcript (recording-notes.md section 4): Groq gpt-oss-120b, one
+ * request per recording. Never padded: sentences that fail the grounding checks are dropped.
+ */
+export function summaryTask(passages: Passage[]): AiTask<Summary> {
+  return {
+    groqModel: GROQ_MODELS.notes,
+    messages: summaryMessages(passages),
+    maxTokens: 1500,
+    parse: (json) => normaliseSummary(json, passages),
+    fake: () => fakeSummary(passages),
     rateLimitWaitSec: 20,
   };
 }
