@@ -363,6 +363,7 @@ const toRecordingJob = (r: Row): RecordingJob => ({
   partsDone: r.parts_done as number,
   partTries: r.part_tries as number,
   heardSec: r.heard_sec as number,
+  spentSec: (r.spent_sec as number | undefined) ?? 0,
   status: r.status as RecordingJob["status"],
   driver: (r.driver as string | null) ?? null,
   drivenAt: (r.driven_at as string | null) ?? null,
@@ -375,7 +376,7 @@ const toRecordingJob = (r: Row): RecordingJob => ({
   createdAt: r.created_at as string,
 });
 const RECORDING_JOB_COLUMNS: Record<keyof RecordingJobPatch, string> = {
-  noteId: "note_id", partsUploaded: "parts_uploaded", partsDone: "parts_done", partTries: "part_tries", heardSec: "heard_sec", status: "status", driver: "driver",
+  noteId: "note_id", partsUploaded: "parts_uploaded", partsDone: "parts_done", partTries: "part_tries", heardSec: "heard_sec", spentSec: "spent_sec", status: "status", driver: "driver",
   drivenAt: "driven_at", partLockUntil: "part_lock_until", waitUntil: "wait_until", waitReason: "wait_reason", windowText: "window_text", summaries: "summaries", touchedAt: "touched_at",
 };
 
@@ -569,7 +570,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async uploadStats(sinceIso) {
       const [log, sources] = await Promise.all([
-        db.from("upload_log").select("id", { count: "exact", head: true }).gte("created_at", sinceIso),
+        db.from("upload_log").select("id", { count: "exact", head: true }).eq("kind", "source").gte("created_at", sinceIso),
         db.from("sources").select("id, kind, size_bytes"),
       ]);
       fail(log.error, "uploadStats");
@@ -594,6 +595,12 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     },
     async recordUpload(bytes) {
       fail((await admin().from("upload_log").insert({ user_id: userId, bytes })).error, "recordUpload");
+    },
+    async logRecordingTarget(sinceIso) {
+      fail((await admin().from("upload_log").insert({ user_id: userId, bytes: 0, kind: "recording" })).error, "logRecordingTarget");
+      const { count, error } = await admin().from("upload_log").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("kind", "recording").gte("created_at", sinceIso);
+      fail(error, "logRecordingTarget");
+      return count ?? 0;
     },
     async listChunks(filter) {
       const out: ChunkRow[] = [];
@@ -1286,6 +1293,8 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       if (expect?.partsDone !== undefined) q = q.eq("parts_done", expect.partsDone);
       if (expect?.partsUploaded !== undefined) q = q.eq("parts_uploaded", expect.partsUploaded);
       if (expect?.status !== undefined) q = q.eq("status", expect.status);
+      if (expect?.partTries !== undefined) q = q.eq("part_tries", expect.partTries);
+      if (expect?.spentSec !== undefined) q = q.eq("spent_sec", expect.spentSec);
       const { data, error } = await q.select("id");
       fail(error, "updateRecordingJob");
       return (data ?? []).length === 1;

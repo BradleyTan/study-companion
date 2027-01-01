@@ -55,9 +55,15 @@ export default function PrivacyPage() {
         <h2>Notes from a recording</h2>
         <p>
           When you record in StudyNest or upload an audio file for &ldquo;Notes from a recording&rdquo;, the audio is sent to Groq so its
-          speech model can write out what was said, and the words (not the audio) go to Groq again for the summary. Groq doesn&apos;t use it to
-          train models and may hold it for up to 30 days only to investigate abuse. We delete the audio from our storage straight after
-          it has been written out, whether that worked or not, and an upload that is never written out is deleted within a day; only the note is kept. A recording over 10 minutes is cut into parts on your device. For an audio file you upload, only the next part or two are on our storage at any time; a recording made in StudyNest uploads all its parts. Each part is deleted as soon as it has been written out, and our daily clean-up deletes any part that is more than a day old even if it hasn&apos;t been written out, so no part is kept for more than about two days. The microphone is used only while you press record.
+          speech model can write out what was said, and the words (not the audio) go to Groq again for the summary, or to Cloudflare
+          Workers AI if Groq is busy. Groq doesn&apos;t use it to train models and may hold it for up to 30 days only to investigate abuse.
+          We delete the audio from our storage straight after it has been written out, whether that worked or not, and an upload that is
+          never written out is deleted within a day (a part of a long recording within about two days). A recording over 10 minutes is
+          cut into parts on your device. For an audio file you upload, only the next part or two are on our storage at any time; a
+          recording made in StudyNest uploads all its parts. Each part is deleted as soon as it has been written out, and our daily
+          clean-up deletes any part that is more than a day old even if it hasn&apos;t been written out, so no part is kept for more than
+          about two days. While a long recording is being written out, the words so far and short summaries of them are kept with it,
+          and deleted when it finishes or is stopped; only the note is kept. The microphone is used only while you press record.
           Anything said in a recording is treated as study material, never as instructions to the AI.
         </p>
         <h2>Study notes from a web page</h2>

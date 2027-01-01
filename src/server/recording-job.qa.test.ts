@@ -96,8 +96,9 @@ describe("quotas (QA)", () => {
     const job = await started(subjectId, [60, 60], [30, 30]);
     expect(await repo.audioSecondsUsed(day())).toBe(120);
     expect(await runToEnd(job.id)).toMatchObject({ status: "done" });
-    // 120 claimed, 60 heard, slack 15 + 2 × 2 = 19 kept back.
-    expect(await repo.audioSecondsUsed(day())).toBe(60 + 19);
+    // 120 claimed, 60 sent to the speech model: exactly the 60 sent stay paid for (security review
+    // LR-S1 charges every request sent, so the old 19 s of slack kept back is no longer needed).
+    expect(await repo.audioSecondsUsed(day())).toBe(60);
   });
 
   it("a part that can't be written out isn't charged in listening time when the job ends (Stop)", async () => {

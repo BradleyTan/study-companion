@@ -168,8 +168,9 @@ describe("writing out part by part", () => {
 
   it("a part past the recording's length is refused, deleted and marked", async () => {
     const subjectId = await setup();
-    // The browser said 30 + 30 s; the second part really holds 120 s.
-    const job = await started(subjectId, [30, 30], [30, 120]);
+    // The browser said 30 + 30 s; the second part is swapped for 120 s once the upload was checked.
+    const job = await started(subjectId, [30, 30]);
+    store.files.set(recordingPartPath(repo.userId, job.id, 1), wav(120));
     await part(job.id);
     await part(job.id);
     expect(hasPart(job.id, 1)).toBe(false);
@@ -178,7 +179,9 @@ describe("writing out part by part", () => {
 
   it("a missing part gets 3 tries (QA LR-13), an unreadable one is marked at once, and the job carries on", async () => {
     const subjectId = await setup();
-    const job = await started(subjectId, [30, 30, 30], [30]);
+    // All three were uploaded and checked; then part 2 went missing and part 3 turned unreadable.
+    const job = await started(subjectId, [30, 30, 30]);
+    store.files.delete(recordingPartPath(repo.userId, job.id, 1));
     store.files.set(recordingPartPath(repo.userId, job.id, 2), new TextEncoder().encode("not audio at all, just text"));
     await part(job.id);
     await part(job.id);
@@ -406,5 +409,73 @@ describe("fixes after QA (LR-1, LR-3, LR-7, LR-11, LR-12, LR-13)", () => {
     expect(j.partsDone).toBe(2);
     expect(j.summaries).toEqual([]);
     expect(j.windowText).toContain("An enzyme is a protein");
+  });
+});
+
+describe("fixes after the security review (LR-S1, LR-S3)", () => {
+  it("LR-S1: a try past what the recording reserved is paid from today's listening time, and never given back", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30]);
+    // Earlier tries were cancelled after they were sent: 60 s already spent of 30 + 17 reserved.
+    store.recordingJobs.get(repo.userId)!.spentSec = 60;
+    await part(job.id);
+    expect(await part(job.id)).toMatchObject({ ok: true, result: { status: "done" } });
+    // 30 reserved at the start + 30 for this try; nothing given back (90 s sent in all, 30 of it slack).
+    expect(await repo.audioSecondsUsed(day())).toBe(60);
+  });
+
+  it("LR-S1: when today's listening time can't pay for another try, the part is marked without being sent", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30]);
+    store.recordingJobs.get(repo.userId)!.spentSec = 60;
+    expect(await repo.reserveAudioSeconds(day(), 7200 - 30, 7200)).toBe(true);
+    await part(job.id);
+    expect((await repo.getNote(job.noteId!))!.contentText).toContain("(we couldn't write out this part)");
+    expect(hasPart(job.id, 0)).toBe(false);
+  });
+
+  it("LR-S1: Stop gives back only what was never sent", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30]);
+    await part(job.id);
+    expect(await jobs.stopRecordingJob({ jobId: job.id })).toEqual({ ok: true });
+    expect(await repo.audioSecondsUsed(day())).toBe(30);
+  });
+
+  it("LR-S3: parts go up in order, and a target for a part already checked says it's done", async () => {
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "L", ext: "wav", parts: parts([30, 30]) });
+    if (!s.ok || s.result.status !== "started") throw new Error();
+    const id = s.result.job.id;
+    expect(await jobs.recordingPartUpload({ jobId: id, index: 1, size: 1000 })).toMatchObject({ ok: false });
+    expect(await jobs.recordingPartUpload({ jobId: id, index: 0, size: 1000 })).toMatchObject({ ok: true, upload: { mode: "demo" } });
+    expect(await jobs.recordingPartUploaded({ jobId: id, index: 0 })).toMatchObject({ ok: false });
+    store.files.set(recordingPartPath(repo.userId, id, 0), wav(30));
+    expect(await jobs.recordingPartUploaded({ jobId: id, index: 0 })).toEqual({ ok: true, partsUploaded: 1 });
+    expect(await jobs.recordingPartUpload({ jobId: id, index: 0, size: 1000 })).toEqual({ ok: true, upload: { mode: "done" } });
+    expect(await jobs.finishRecordingUpload({ jobId: id })).toMatchObject({ ok: false });
+  });
+
+  it("LR-S3: a part bigger than the recording said stops the upload, deletes it and gives the go back", async () => {
+    const subjectId = await setup();
+    const goes = await repo.aiUsageCount(day(), "audio");
+    const s = await jobs.startRecordingJob({ subjectId, name: "L", ext: "wav", parts: parts([30, 30]) });
+    if (!s.ok || s.result.status !== "started") throw new Error();
+    const id = s.result.job.id;
+    await jobs.recordingPartUpload({ jobId: id, index: 0, size: 1000 });
+    store.files.set(recordingPartPath(repo.userId, id, 0), wav(300));
+    expect(await jobs.recordingPartUpload({ jobId: id, index: 1, size: 1000 })).toMatchObject({ ok: false, error: expect.stringContaining("bigger than it said") });
+    expect(await repo.getRecordingJob()).toBeNull();
+    expect(hasPart(id, 0)).toBe(false);
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(goes);
+    expect(await repo.audioSecondsUsed(day())).toBe(0);
+  });
+
+  it("LR-S3: targets are logged apart from source uploads", async () => {
+    await setup();
+    const since = new Date(Date.now() - 60_000).toISOString();
+    expect(await repo.logRecordingTarget(since)).toBe(1);
+    expect(await repo.logRecordingTarget(since)).toBe(2);
+    expect((await repo.uploadStats(since)).countSince).toBe(0);
   });
 });

@@ -46,12 +46,12 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       <RecordingJobProvider initialJob={recordingJob} supabase={supabaseConfig()}>
       <ProfileSync {...profile} />
       <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 border-b-[2.5px] border-ink bg-paper print:hidden">
-        <nav aria-label="Main" className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2">
+        <nav aria-label="Main" className="mx-auto flex max-w-6xl items-center gap-1 px-3 py-2 min-[400px]:gap-2 min-[400px]:px-4">
           <Link href="/subjects" className="font-display inline-flex min-h-11 shrink-0 -rotate-2 items-center rounded-md bg-highlight px-2 py-0.5 text-xl text-[var(--on-colour)]">
             StudyNest
           </Link>
           {user.demo && <span className="chip ml-1 hidden md:inline-flex">Demo mode</span>}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-0.5 min-[400px]:gap-1">
             <NavLink href="/subjects" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Subjects</NavLink>
             <NavLink href="/progress" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Progress</NavLink>
             <NavLink href="/timetable" className="btn btn-ghost btn-sm hidden px-2 sm:inline-flex lg:px-3">Timetable</NavLink>

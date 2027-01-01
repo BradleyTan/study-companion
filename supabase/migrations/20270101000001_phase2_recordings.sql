@@ -59,6 +59,10 @@ create table public.recording_jobs (
   part_tries smallint not null default 0 check (part_tries between 0 and 10),
   -- Seconds of audio measured by the server and written out so far.
   heard_sec integer not null default 0 check (heard_sec between 0 and 8000),
+  -- Seconds of audio sent to the speech model, every request counted, also ones cancelled or stopped
+  -- mid-way (security review LR-S1). What's given back at the end is total_sec - spent_sec. Past
+  -- total_sec + slack, each further request is paid from the day's listening time first.
+  spent_sec integer not null default 0 check (spent_sec between 0 and 40000),
   status text not null default 'uploading' check (status in ('uploading', 'running', 'summary')),
   -- The tab writing it out (a random id) and when it last asked for a part: one tab at a time.
   driver text check (char_length(driver) <= 64),
@@ -122,3 +126,9 @@ revoke execute on function public.ai_audio_reserve(uuid, date, integer, integer)
 revoke execute on function public.ai_audio_refund(uuid, date, integer) from public, anon, authenticated;
 grant execute on function public.ai_audio_reserve(uuid, date, integer, integer) to service_role;
 grant execute on function public.ai_audio_refund(uuid, date, integer) to service_role;
+
+-- 5. Upload targets for long-recording parts are logged (security review LR-S3), so Cancel and start
+--    again can't collect more than a day's worth of signed targets (each lasts 2 hours and can't be
+--    taken back). Same append-only, server-written table as source uploads; the source-upload limit
+--    counts only kind 'source'. Additive column, existing rows are 'source'.
+alter table public.upload_log add column if not exists kind text not null default 'source' check (kind in ('source', 'recording'));

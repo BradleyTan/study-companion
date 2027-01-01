@@ -141,6 +141,30 @@ test("the note is read-only while it's written out, with a status line", async (
   await expect(page.locator(".tiptap").getByRole("heading", { name: "Summary" })).toBeVisible();
 });
 
+// CI (other fonts and emoji) drew the header a few px wider than here, so with the recording pill it
+// scrolled sideways at 375 and 412 px. The header must keep its padding free, not just fit the screen.
+for (const width of [375, 412]) {
+  test(`${width} px: with the recording pill the header keeps clear of the screen edge`, async ({ browser }) => {
+    test.slow();
+    const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openSubject(page, "Edge");
+    // Slow parts, so the pill is still there when it is measured.
+    await page.route("**/api/recording/part", async (route) => { await new Promise((r) => setTimeout(r, 4000)); await route.continue().catch(() => {}); });
+    const dialog = await startLong(page, "Edge");
+    await dialog.getByRole("button", { name: "Keep working" }).click();
+    const pill = page.getByTestId("recording-pill");
+    await expect(pill).toBeVisible();
+    // The compact form is what shows (the longer one is in the markup, hidden under 640 px).
+    await expect.poll(() => pill.innerText()).toMatch(/^\d\/3$|^⏳$/);
+    const menu = (await page.getByRole("button", { name: "Menu" }).boundingBox())!;
+    // The nav keeps its own side padding (12 px on the narrowest phones) clear.
+    expect(menu.x + menu.width).toBeLessThanOrEqual(width - 12);
+    await expectNoHorizontalScroll(page);
+    await context.close();
+  });
+}
+
 test("on a phone, a long M4A is refused with the spec's copy and the two ways on", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();

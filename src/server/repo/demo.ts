@@ -22,7 +22,7 @@ type Store = {
   chunks: Map<string, Owned<ChunkRow>[]>;
   files: Map<string, Uint8Array>;
   profiles: Map<string, Profile>;
-  uploadLog: { userId: string; at: string }[];
+  uploadLog: { userId: string; at: string; kind?: "source" | "recording" }[];
   flashcards: Map<string, Owned<Flashcard>>;
   reviews: Map<string, Owned<CardReview & { clientKey: string | null }>>;
   mindmaps: Map<string, Owned<Mindmap>>; // by subject id
@@ -247,7 +247,7 @@ export function demoRepo(userId: string): Repo {
     },
     async uploadStats(sinceIso) {
       const mine = [...store.sources.values()].filter((s) => s.userId === userId);
-      const countSince = store.uploadLog.filter((l) => l.userId === userId && l.at >= sinceIso).length;
+      const countSince = store.uploadLog.filter((l) => l.userId === userId && l.at >= sinceIso && l.kind !== "recording").length;
       // Page pictures of scanned PDFs count too (a photo set's pictures are its size already).
       const pictures = mine.filter((s) => s.kind !== "photos").flatMap((s) => store.scanPages.get(s.id) ?? []).reduce((n, p) => n + p.imageBytes, 0);
       // Files really stored under the student's folder count too (security review SR-1).
@@ -257,6 +257,10 @@ export function demoRepo(userId: string): Repo {
     },
     async recordUpload() {
       store.uploadLog.push({ userId, at: now() });
+    },
+    async logRecordingTarget(sinceIso) {
+      store.uploadLog.push({ userId, at: now(), kind: "recording" });
+      return store.uploadLog.filter((l) => l.userId === userId && l.kind === "recording" && l.at >= sinceIso).length;
     },
 
     async listChunks(filter) {
@@ -832,7 +836,7 @@ export function demoRepo(userId: string): Repo {
       if (input.partSecs.length < 1 || input.partSecs.length > 16 || input.totalSec < 1 || input.totalSec > 7200 || input.name.length < 1 || input.name.length > 80) throw new Error("recording job check failed");
       const t = now();
       const job: Owned<RecordingJob> = {
-        ...clone(input), userId, id: crypto.randomUUID(), noteId: null, partCount: input.partSecs.length, partsUploaded: 0, partsDone: 0, partTries: 0, heardSec: 0,
+        ...clone(input), userId, id: crypto.randomUUID(), noteId: null, partCount: input.partSecs.length, partsUploaded: 0, partsDone: 0, partTries: 0, heardSec: 0, spentSec: 0,
         status: "uploading", driver: null, drivenAt: null, partLockUntil: null, waitUntil: null, waitReason: null, windowText: "", summaries: [], touchedAt: t, createdAt: t,
       };
       store.recordingJobs.set(userId, job);
@@ -843,7 +847,7 @@ export function demoRepo(userId: string): Repo {
       if (!j || j.id !== id) return false;
       if (expect && Object.entries(expect).some(([k, v]) => j[k as keyof RecordingJob] !== v)) return false;
       const next = { ...j, ...clone(patch) };
-      if (next.partsDone > next.partCount || next.partsUploaded > next.partCount || next.heardSec > 8000) throw new Error("recording job check failed");
+      if (next.partsDone > next.partCount || next.partsUploaded > next.partCount || next.heardSec > 8000 || next.spentSec < 0 || next.spentSec > 40000) throw new Error("recording job check failed");
       store.recordingJobs.set(userId, next);
       return true;
     },

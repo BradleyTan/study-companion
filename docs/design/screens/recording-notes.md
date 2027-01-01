@@ -236,7 +236,7 @@ All steps stay in the same dialog. The step line is `aria-live="polite"`; the ba
 - **Writing the summary** (after the last part): "✱ Writing the summary…", bar full.
 - **Done:** if the dialog is still open, 3.5 as today, with "1:12:40 of audio · 9,840 words · summary + 6 key points". Otherwise the toast "Your note from <name> is ready · Open note". `pop` either way (silent in focus mode).
 
-**Header pill.** While a job runs in this tab and the dialog is closed, the app bar shows a small `.chip` "🎙 3 of 8" linking to the note. Accessible name "Writing out Lecture 5, 3 of 8 parts". While waiting it reads "🎙 Waiting". It goes away when the job ends. On phone it sits left of the sound toggle and doesn't push the title onto two lines: under 400 px it shrinks to "3/8" (or "⏳" while waiting), still at least 44 × 44 px, with the same accessible name, and the header never scrolls sideways at 375 px.
+**Header pill.** While a job runs in this tab and the dialog is closed, the app bar shows a small `.chip` "🎙 3 of 8" linking to the note. Accessible name "Writing out Lecture 5, 3 of 8 parts". While waiting it reads "🎙 Waiting". It goes away when the job ends. On phone it sits left of the sound toggle and doesn't push the title onto two lines: under 640 px it shrinks to "3/8" (or "⏳" while waiting), still at least 44 × 44 px, with the same accessible name. The header never scrolls sideways at 375 px and keeps its side padding clear, so a system with wider fonts or emoji still fits (the header's padding and gaps tighten a little under 400 px).
 
 ### 6.6 The note while it's being written
 The note exists from the moment writing out starts, titled "Recording: <name>" as in section 4.
@@ -310,6 +310,9 @@ The note's card shows a **job strip** in place of its preview text, and the card
 - New statuses: `audio_limit` (the two listening-time rows), `job_running`, `phone_format` (6.4), `prepare_failed` (6.4). All play `boop`, none spend a go.
 - A long recording's length is counted against the day it **starts**, even if it finishes after midnight.
 - The server measures every part again and the total against the job. If the real length turns out longer than the job said, the extra parts are refused and the note says "⏱ 1:10:00 (this part was past the recording's length)".
+- Every request sent to the speech model counts against the student's listening time, also one cancelled by a reload or stopped mid-part; only "busy" and "used up" answers give it back. A part that has to be sent again after a cancelled request is paid from today's listening time; when none is left, the note says "⏱ 30:00 (we couldn't write out this part)". No new copy.
+- The summary is tried at most 3 times; after that the note is finished with "We couldn't write the summary this time." as in section 4.
+- Parts go up one at a time, and the server checks each one's real size before the next. A part bigger than the recording said stops it, with the upload-failed message in 3.6 style: "This recording is bigger than it said, so we stopped it. Try again." More than 24 part uploads in a day (retries included) gets "You've uploaded a lot of recording parts today. Try again tomorrow."; the dialog shows it as the usual "We couldn't upload part 3…" with Try again.
 
 ### 6.10 Sounds (all through `useSound()`)
 | Moment | Sound |

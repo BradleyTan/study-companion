@@ -53,6 +53,20 @@ export const JOB_MAX_BYTES = 64 * 1024 * 1024;
 export const FILE_PARTS_WAITING = 2;
 /** A part file older than this is deleted by the daily clean-up, whatever its job is doing (privacy page). */
 export const RECORDING_PART_MAX_AGE_MS = 24 * 3600_000;
+/**
+ * Upload targets for long-recording parts a student may be handed in 24 hours, across all jobs
+ * (security review LR-S3): one job's 16 parts with room for retries and a file chosen again.
+ * A signed target lasts 2 hours and can't be taken back, so Cancel and start again can't collect more.
+ */
+export const RECORDING_TARGETS_PER_DAY = 24;
+/** How much bigger than claimed a recording's parts may be in Storage before the job is stopped (LR-S3). */
+export const PART_BYTES_SLACK = 64 * 1024;
+/**
+ * A written-out part is overwritten with an empty placeholder rather than deleted, so a signed
+ * upload target (valid 2 hours) can't put it back (LR-S3). The daily clean-up removes placeholders
+ * older than this.
+ */
+export const RECORDING_PLACEHOLDER_MS = 2 * 3600_000 + 5 * 60_000;
 /** Parts per ~20-minute summary (gpt-oss-20b), before the final summary (gpt-oss-120b). */
 export const SUMMARY_WINDOW_PARTS = 2;
 /** A long recording nobody has driven or continued for this long is stopped (6.8). */

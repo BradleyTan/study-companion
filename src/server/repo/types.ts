@@ -368,6 +368,11 @@ export type RecordingJob = {
   partTries: number;
   /** Seconds the server measured and wrote out so far. */
   heardSec: number;
+  /**
+   * Seconds of audio sent to the speech model so far, every request counted (also ones cancelled or
+   * stopped mid-way): what the student pays for (security review LR-S1).
+   */
+  spentSec: number;
   status: RecordingJobStatus;
   /** The tab writing it out and when it last asked for a part (one tab at a time). */
   driver: string | null;
@@ -385,7 +390,7 @@ export type RecordingJob = {
 };
 export type NewRecordingJob = Pick<RecordingJob, "subjectId" | "name" | "day" | "partSecs" | "totalSec" | "totalBytes" | "source" | "fileName" | "fileSize">;
 export type RecordingJobPatch = Partial<Pick<RecordingJob,
-  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "status" | "driver" | "drivenAt" | "partLockUntil" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
+  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "spentSec" | "status" | "driver" | "drivenAt" | "partLockUntil" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
 
 export type ExportBundle = {
   exportedAt: string;
@@ -444,6 +449,11 @@ export interface Repo {
   /** For upload limits: uploads started since `sinceIso` (from the append-only log), and bytes stored now (files and page pictures; at least the bytes really in the student's Storage folder). */
   uploadStats(sinceIso: string): Promise<{ countSince: number; totalBytes: number; rowBytes: number; storedBytes: number }>;
   recordUpload(bytes: number): Promise<void>;
+  /**
+   * Logs one upload target for a long-recording part (security review LR-S3) and returns how many
+   * the student has been handed since `sinceIso`, this one included. Server-written, append-only.
+   */
+  logRecordingTarget(sinceIso: string): Promise<number>;
 
   /** Passages, in reading order. */
   listChunks(filter: { noteId: string } | { sourceId: string } | { subjectId: string }): Promise<ChunkRow[]>;
@@ -642,7 +652,7 @@ export interface Repo {
    * Changes a job. With `expect`, only when those fields still have those values (so two requests
    * can't both write out the same part); false when nothing changed.
    */
-  updateRecordingJob(id: string, patch: RecordingJobPatch, expect?: Partial<Pick<RecordingJob, "partsDone" | "partsUploaded" | "status">>): Promise<boolean>;
+  updateRecordingJob(id: string, patch: RecordingJobPatch, expect?: Partial<Pick<RecordingJob, "partsDone" | "partsUploaded" | "partTries" | "spentSec" | "status">>): Promise<boolean>;
   /**
    * Takes the job for this tab when no tab holds it, this tab does, this tab held it before a reload
    * (`previous`), or the holder went quiet before `staleBeforeIso`.

@@ -13,6 +13,8 @@ export const UPLOAD_TRIES = 3;
 async function uploadOnce(supabase: SupabasePublic, jobId: string, index: number, blob: Blob, ext: AudioExt): Promise<boolean> {
   const target = await recordingPartUpload({ jobId, index, size: blob.size }).catch(() => null);
   if (!target?.ok) return false;
+  // Already in Storage and seen by the server (a retry after its confirmation got lost).
+  if (target.upload.mode === "done") return true;
   if (target.upload.mode === "supabase") {
     if (!supabase) return false;
     const sb = createSupabaseBrowserClient(supabase.url, supabase.key);

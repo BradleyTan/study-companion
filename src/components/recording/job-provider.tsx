@@ -313,8 +313,9 @@ export function jobMode(job: RecordingJobView, driving: boolean, driverId: strin
 
 /**
  * Header pill (6.5): while a job runs in this tab and the dialog is closed, a small chip with the
- * parts done, linking to the note. On a narrow phone it shrinks to "3/8" (or an hourglass while
- * waiting) so it never pushes the header past the screen edge (QA LR-2).
+ * parts done, linking to the note. On a phone (under 640 px) it shrinks to "3/8" (or an hourglass
+ * while waiting) so it never pushes the header past the screen edge (QA LR-2), with room to spare
+ * for wider fonts and emoji on other systems.
  */
 export function RecordingPill() {
   const ctx = useRecordingJob();
@@ -324,10 +325,10 @@ export function RecordingPill() {
   const waiting = !!j.waitSec;
   const label = waiting ? `Writing out ${j.name}, waiting for free listening time` : `Writing out ${j.name}, ${partsText(j.partsDone, j.partCount)}`;
   return (
-    <Link href={`/subjects/${j.subjectId}/notes/${j.noteId}`} className="chip chip-busy min-h-11 min-w-11 justify-center shrink-0 whitespace-nowrap px-2 min-[400px]:px-3" aria-label={label} data-testid="recording-pill" onClick={() => play("click")}>
-      <span aria-hidden="true" className="hidden min-[400px]:inline">🎙 </span>
-      <span aria-hidden="true" className="hidden min-[400px]:inline">{waiting ? "Waiting" : `${j.partsDone} of ${j.partCount}`}</span>
-      <span aria-hidden="true" className="min-[400px]:hidden">{waiting ? "⏳" : `${j.partsDone}/${j.partCount}`}</span>
+    <Link href={`/subjects/${j.subjectId}/notes/${j.noteId}`} className="chip chip-busy min-h-11 min-w-11 justify-center shrink-0 whitespace-nowrap px-2 sm:px-3" aria-label={label} data-testid="recording-pill" onClick={() => play("click")}>
+      <span aria-hidden="true" className="hidden sm:inline">🎙 </span>
+      <span aria-hidden="true" className="hidden sm:inline">{waiting ? "Waiting" : `${j.partsDone} of ${j.partCount}`}</span>
+      <span aria-hidden="true" className="sm:hidden">{waiting ? "⏳" : `${j.partsDone}/${j.partCount}`}</span>
     </Link>
   );
 }
