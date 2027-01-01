@@ -201,7 +201,7 @@ test("no MediaRecorder: opens on Upload audio with Record now disabled and the h
   await expect(dialog.getByText("Recording isn't available in this browser. Upload a file instead.")).toBeVisible();
 });
 
-test("the recording clock uses wall-clock time, starts a new part every 10 minutes and stops itself at 2 hours", async ({ page, browserName }) => {
+test("the recording clock counts recorded time through a throttled tab, starts a new part every 10 minutes and stops itself at 2 hours", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "fake microphone is a Chromium flag");
   test.slow();
   await page.clock.install();
@@ -210,21 +210,19 @@ test("the recording clock uses wall-clock time, starts a new part every 10 minut
   await dialog.getByTestId("start-recording").click();
   const rec = dialog.getByTestId("recording");
   await expect(rec).toBeVisible();
-  // One jump, timers fire at most once (like a throttled background tab): the clock still shows the real time.
-  await page.clock.fastForward("03:05");
-  await expect(rec).toContainText("REC 3:05");
+  // A minute at a time, like a background tab whose timers run once a minute: all of it is recorded
+  // time. Each 10-minute part is cut on time, silently (no text changes). A longer jump is a sleep
+  // (see recording-long-qa.spec.ts, LR-1).
+  const minutes = async (n: number) => { for (let i = 0; i < n; i++) { await page.clock.fastForward("01:00"); await page.waitForTimeout(50); } };
+  await minutes(3);
+  await expect(rec).toContainText(/REC 3:0\d/);
   await expect(dialog.getByTestId("record-hint")).toHaveText("Up to 2 hours");
-  // Then five minutes at a time, so each 10-minute part is cut on time (silently: no text changes).
-  for (let m = 5; m < 115; m += 5) {
-    await page.clock.fastForward(m === 5 ? "01:55" : "05:00");
-    await page.waitForTimeout(150);
-  }
+  await minutes(107);
   await expect(rec).toContainText(/REC 1:50:\d\d/);
   await expect(dialog.getByTestId("record-hint")).toHaveText(/^Up to 2 hours · (9|10) min left$/);
-  await page.clock.fastForward("05:00");
+  await minutes(5);
   await expect(dialog.getByTestId("record-hint")).toHaveText("5 minutes left");
-  await page.waitForTimeout(150);
-  await page.clock.fastForward("05:00");
+  await minutes(5);
   await expect(dialog.getByText("We stopped at 2 hours.")).toBeVisible();
   await expect(dialog.getByText("2:00:00 recorded · 12 parts")).toBeVisible();
 });

@@ -356,6 +356,9 @@ const toRecordingJob = (r: Row): RecordingJob => ({
   partSecs: ((r.part_secs as unknown[] | null) ?? []).map(Number),
   totalSec: r.total_sec as number,
   totalBytes: Number(r.total_bytes),
+  source: r.source === "file" ? "file" : "recorded",
+  fileName: (r.file_name as string | null) ?? null,
+  fileSize: r.file_size === null || r.file_size === undefined ? null : Number(r.file_size),
   partsUploaded: r.parts_uploaded as number,
   partsDone: r.parts_done as number,
   partTries: r.part_tries as number,
@@ -363,6 +366,7 @@ const toRecordingJob = (r: Row): RecordingJob => ({
   status: r.status as RecordingJob["status"],
   driver: (r.driver as string | null) ?? null,
   drivenAt: (r.driven_at as string | null) ?? null,
+  partLockUntil: (r.part_lock_until as string | null) ?? null,
   waitUntil: (r.wait_until as string | null) ?? null,
   waitReason: (r.wait_reason as RecordingJob["waitReason"]) ?? null,
   windowText: (r.window_text as string | null) ?? "",
@@ -372,7 +376,7 @@ const toRecordingJob = (r: Row): RecordingJob => ({
 });
 const RECORDING_JOB_COLUMNS: Record<keyof RecordingJobPatch, string> = {
   noteId: "note_id", partsUploaded: "parts_uploaded", partsDone: "parts_done", partTries: "part_tries", heardSec: "heard_sec", status: "status", driver: "driver",
-  drivenAt: "driven_at", waitUntil: "wait_until", waitReason: "wait_reason", windowText: "window_text", summaries: "summaries", touchedAt: "touched_at",
+  drivenAt: "driven_at", partLockUntil: "part_lock_until", waitUntil: "wait_until", waitReason: "wait_reason", windowText: "window_text", summaries: "summaries", touchedAt: "touched_at",
 };
 
 const CHUNK_COLS = "id, subject_id, note_id, source_id, ordinal, page, text, content_hash";
@@ -1269,7 +1273,7 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
     async createRecordingJob(input) {
       const { data, error } = await admin().from("recording_jobs").insert({
         user_id: userId, subject_id: input.subjectId, name: input.name, day: input.day, part_count: input.partSecs.length, part_secs: input.partSecs,
-        total_sec: input.totalSec, total_bytes: input.totalBytes,
+        total_sec: input.totalSec, total_bytes: input.totalBytes, source: input.source, file_name: input.fileName, file_size: input.fileSize,
       }).select("*").single();
       if (error?.message.includes("recording_jobs_one_per_user")) throw new Error("recording job exists");
       fail(error, "createRecordingJob");
@@ -1286,20 +1290,37 @@ export function supabaseRepo(db: SupabaseClient, userId: string, admin: () => Su
       fail(error, "updateRecordingJob");
       return (data ?? []).length === 1;
     },
-    async claimRecordingJob(id, driver, staleBeforeIso) {
-      // One atomic UPDATE: free, already this tab's, or gone quiet. driver is a checked UUID; the time is quoted.
+    async claimRecordingJob(id, driver, staleBeforeIso, previous) {
+      // One atomic UPDATE: free, already this tab's (or this tab's before a reload), or gone quiet.
+      // driver and previous are checked UUIDs; the time is quoted.
+      const mine = previous ? `driver.eq.${driver},driver.eq.${previous}` : `driver.eq.${driver}`;
       const { data, error } = await admin()
         .from("recording_jobs")
         .update({ driver, driven_at: new Date().toISOString() })
         .eq("id", id)
         .eq("user_id", userId)
-        .or(`driver.is.null,driver.eq.${driver},driven_at.lt."${staleBeforeIso}"`)
+        .or(`driver.is.null,${mine},driven_at.lt."${staleBeforeIso}"`)
         .select("id");
       fail(error, "claimRecordingJob");
       return (data ?? []).length === 1;
     },
+    async lockRecordingPart(id, partsDone, untilIso, nowIso) {
+      const { data, error } = await admin()
+        .from("recording_jobs")
+        .update({ part_lock_until: untilIso })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .eq("parts_done", partsDone)
+        .or(`part_lock_until.is.null,part_lock_until.lt."${nowIso}"`)
+        .select("id");
+      fail(error, "lockRecordingPart");
+      return (data ?? []).length === 1;
+    },
     async deleteRecordingJob(id) {
-      fail((await admin().from("recording_jobs").delete().eq("id", id).eq("user_id", userId)).error, "deleteRecordingJob");
+      // DELETE … RETURNING: only the call that removed the row gets it back.
+      const { data, error } = await admin().from("recording_jobs").delete().eq("id", id).eq("user_id", userId).select("id");
+      fail(error, "deleteRecordingJob");
+      return (data ?? []).length === 1;
     },
     async reserveAudioSeconds(day, seconds, max) {
       const { data, error } = await admin().rpc("ai_audio_reserve", { p_user_id: userId, p_day: day, p_seconds: Math.ceil(seconds), p_max: max });

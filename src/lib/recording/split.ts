@@ -8,13 +8,24 @@
 // - MP3: cut at validated MPEG frame boundaries (a frame header followed by another one), without
 //   decoding. The Xing/Info/VBRI frame is left out, because it states the whole file's length.
 // - Anything else is decoded by the browser (computer only) and handed here as PCM (encodeWav16).
-import { PART_MAX_BYTES, PART_MAX_SEC } from "../limits/ai";
+import { JOB_MAX_PARTS, PART_MAX_BYTES, PART_MAX_SEC } from "../limits/ai";
 
 export type ByteReader = (start: number, end: number) => Promise<Uint8Array>;
 /** A part as a byte range of the original file, with its start time and length in the recording. */
 export type BytePart = { start: number; end: number; startSec: number; sec: number };
 export type PartLimits = { maxSec: number; maxBytes: number };
 export const PART_LIMITS: PartLimits = { maxSec: PART_MAX_SEC, maxBytes: PART_MAX_BYTES };
+/**
+ * A last part shorter than this is a "sliver" (QA LR-6): Groq bills every request as at least 10 s
+ * and Whisper tends to invent words on a few seconds of near-silence. The last two parts are then
+ * shared out evenly instead.
+ */
+export const SLIVER_SEC = 30;
+/** Floating-point room when adding up frame lengths (0.024 s frames must make exactly 600 s). */
+const EPS = 1e-6;
+const tidy = (sec: number) => Math.round(sec * 1e6) / 1e6;
+/** Sliver size for these limits (tests use tiny parts). */
+const sliverFor = (limits: PartLimits) => Math.min(SLIVER_SEC, limits.maxSec / 10);
 
 /** Rate the decoded and converted parts are written at: what Whisper works at, and 10 minutes is 19.2 MB. */
 export const TARGET_RATE = 16_000;
@@ -94,13 +105,44 @@ export function wavHeader(f: { format: 1 | 3; channels: number; sampleRate: numb
 /** Cuts a WAV's data into parts at sample-frame boundaries (each part then gets its own header). */
 export function planWavParts(info: WavInfo, limits: PartLimits = PART_LIMITS): BytePart[] {
   const totalFrames = Math.floor(info.dataBytes / info.blockAlign);
-  const perPart = Math.max(1, Math.min(Math.floor(limits.maxSec * info.sampleRate), Math.floor((limits.maxBytes - WAV_HEADER_BYTES) / info.blockAlign)));
+  const perPart = Math.max(1, Math.min(Math.floor(limits.maxSec * info.sampleRate), Math.floor((limits.maxBytes - WAV_HEADER_BYTES - 1) / info.blockAlign)));
+  const cuts: number[] = [];
+  for (let f = 0; f < totalFrames; f += perPart) cuts.push(f);
+  cuts.push(totalFrames);
+  // No sliver at the end: the last two parts share the frames evenly (both stay within the limits).
+  const n = cuts.length - 1;
+  if (n >= 2 && (cuts[n] - cuts[n - 1]) / info.sampleRate < sliverFor(limits)) cuts[n - 1] = cuts[n - 2] + Math.ceil((cuts[n] - cuts[n - 2]) / 2);
   const parts: BytePart[] = [];
-  for (let f = 0; f < totalFrames; f += perPart) {
-    const n = Math.min(perPart, totalFrames - f);
-    parts.push({ start: info.dataOffset + f * info.blockAlign, end: info.dataOffset + (f + n) * info.blockAlign, startSec: f / info.sampleRate, sec: n / info.sampleRate });
+  for (let i = 0; i < n; i++) {
+    const f = cuts[i];
+    const m = cuts[i + 1] - f;
+    parts.push({ start: info.dataOffset + f * info.blockAlign, end: info.dataOffset + (f + m) * info.blockAlign, startSec: f / info.sampleRate, sec: m / info.sampleRate });
   }
   return parts;
+}
+
+/**
+ * How prepare.ts makes a WAV's parts: slices of the file with fresh headers (nothing decoded) when
+ * that fits in 16 parts, otherwise turned into 16 kHz mono one part at a time as it's uploaded.
+ */
+export function wavWay(info: WavInfo): "slices" | "convert" {
+  return planWavParts(info).length <= JOB_MAX_PARTS ? "slices" : "convert";
+}
+
+/** The input frames part `index` of a converted WAV covers, and its length (10 minutes at 16 kHz per part). */
+export function convertedWavParts(info: Pick<WavInfo, "dataBytes" | "blockAlign" | "sampleRate">): { fromFrame: number; toFrame: number; sec: number }[] {
+  const frames = Math.floor(info.dataBytes / info.blockAlign);
+  const outRate = Math.min(TARGET_RATE, info.sampleRate);
+  const perOut = pcmPartSamples(outRate);
+  const perIn = Math.floor(perOut * (info.sampleRate / outRate));
+  const cuts: number[] = [];
+  for (let f = 0; f < frames; f += perIn) cuts.push(f);
+  cuts.push(frames);
+  const n = cuts.length - 1;
+  if (n >= 2 && (cuts[n] - cuts[n - 1]) / info.sampleRate < SLIVER_SEC) cuts[n - 1] = cuts[n - 2] + Math.ceil((cuts[n] - cuts[n - 2]) / 2);
+  const out: { fromFrame: number; toFrame: number; sec: number }[] = [];
+  for (let i = 0; i < n; i++) out.push({ fromFrame: cuts[i], toFrame: cuts[i + 1], sec: (cuts[i + 1] - cuts[i]) / info.sampleRate });
+  return out;
 }
 
 /** The WAV bytes a part would park in Storage, all parts together (to decide whether to convert first). */
@@ -306,6 +348,9 @@ export async function planMp3Parts(read: ByteReader, size: number, limits: PartL
   let partSec = 0;
   let total = 0;
   let first = true;
+  // Frame starts and lengths of the part being built and the one before, to share out a sliver.
+  let cur: { pos: number; sec: number }[] = [];
+  let prev: { pos: number; sec: number }[] = [];
   while (pos < size) {
     let f = await frameAt(pos);
     if (!f) {
@@ -327,18 +372,36 @@ export async function planMp3Parts(read: ByteReader, size: number, limits: PartL
     }
     const sec = f.samples / f.sampleRate;
     if (partStart < 0) partStart = pos;
-    else if (partSec + sec > limits.maxSec || pos + f.length - partStart > limits.maxBytes) {
-      parts.push({ start: partStart, end: pos, startSec: total - partSec, sec: partSec });
+    else if (partSec + sec > limits.maxSec + EPS || pos + f.length - partStart > limits.maxBytes) {
+      parts.push({ start: partStart, end: pos, startSec: tidy(total - partSec), sec: tidy(partSec) });
       partStart = pos;
       partSec = 0;
+      prev = cur;
+      cur = [];
     }
+    cur.push({ pos, sec });
     partSec += sec;
     total += sec;
     pos += f.length;
   }
   if (partStart < 0) return null;
-  parts.push({ start: partStart, end: Math.min(size, pos), startSec: total - partSec, sec: partSec });
-  return { parts, totalSec: total };
+  const end = Math.min(size, pos);
+  parts.push({ start: partStart, end, startSec: tidy(total - partSec), sec: tidy(partSec) });
+  // A sliver at the end (QA LR-6): the last two parts share their frames evenly by time, if the
+  // second half still fits in a part's bytes (the first half is part of a part that already fitted).
+  if (parts.length >= 2 && partSec < sliverFor(limits) && prev.length) {
+    const frames = [...prev, ...cur];
+    const both = parts[parts.length - 2].sec + partSec;
+    let acc = 0;
+    let k = 0;
+    while (k < frames.length - 1 && acc + frames[k].sec <= both / 2 + EPS) acc += frames[k++].sec;
+    const cut = frames[k].pos;
+    if (k > 0 && end - cut <= limits.maxBytes) {
+      const a = parts[parts.length - 2];
+      parts.splice(parts.length - 2, 2, { start: a.start, end: cut, startSec: a.startSec, sec: tidy(acc) }, { start: cut, end, startSec: tidy(a.startSec + acc), sec: tidy(both - acc) });
+    }
+  }
+  return { parts, totalSec: tidy(total) };
 }
 
 // ---- Which way a file goes -----------------------------------------------------------------------

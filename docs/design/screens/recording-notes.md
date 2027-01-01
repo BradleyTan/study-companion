@@ -170,6 +170,7 @@ Which way a recording goes is decided by the app, never asked: **≤ 10 min and 
 ```
 - The clock shows **m:ss** under an hour and **h:mm:ss** from 1:00:00. `tabular-nums`, so it never jumps sideways.
 - A new part starts **silently every 10 minutes of recorded time** (pauses don't count). No sound, no flash, no text change: the student just keeps recording.
+- The clock counts **recorded audio, not time on the wall**. If the laptop sleeps or the tab is frozen, the gap counts only the audio the browser actually handed over, so a part is never longer than its real audio. The server measures every part again and caps it, and never refuses a recording because the browser's count was off. A failure to send never shows technical text and never throws the recording away: "That didn't go through. Check your connection and try again. Your recording is still here." [Try again].
 - From 1:00:00 the hint adds the time left: "Up to 2 hours · 55 min left".
 - At **1:55:00** the hint turns `--danger` text "5 minutes left" and screen readers hear "5 minutes of recording left" once.
 - At **2:00:00** it stops by itself, plays `pop` and says "We stopped at 2 hours."
@@ -209,7 +210,7 @@ All steps stay in the same dialog. The step line is `aria-live="polite"`; the ba
   [=======-------------]
   Keep this tab open until it's uploaded.            [ Cancel ]
 ```
-**2. Uploading:**
+**2. Uploading:** in-app recordings upload every part now (they're small). Uploaded files upload only their **first 2 parts** now; the rest go up **just in time**, one part ahead of the one being written out, so **at most 2 parts of a file wait in Storage** at once.
 ```
   ✱ Uploading part 3 of 8
   [=======-------------]
@@ -219,7 +220,7 @@ All steps stay in the same dialog. The step line is `aria-live="polite"`; the ba
 - **Cancel** / **Stop** here: nothing is saved, parts already uploaded are deleted, the go is given back.
 - A part that fails to upload is tried again twice by itself; after that: "We couldn't upload part 3. Check your connection and try again." [Try again] (carries on from part 3, nothing is redone) [Cancel].
 
-**3. Writing out** (starts as soon as the last part is uploaded; the note is created at that moment):
+**3. Writing out** (starts as soon as the recording's parts, or a file's first 2 parts, are uploaded; the note is created at that moment). For an uploaded file, the tab that drives the job keeps the file and uploads each next part while writing out, so the student keeps that tab open; if it closes, Continue asks for the file again (6.7):
 ```
   ✱ Writing out: 3 of 8 parts
   [=======-------------]
@@ -235,7 +236,7 @@ All steps stay in the same dialog. The step line is `aria-live="polite"`; the ba
 - **Writing the summary** (after the last part): "✱ Writing the summary…", bar full.
 - **Done:** if the dialog is still open, 3.5 as today, with "1:12:40 of audio · 9,840 words · summary + 6 key points". Otherwise the toast "Your note from <name> is ready · Open note". `pop` either way (silent in focus mode).
 
-**Header pill.** While a job runs in this tab and the dialog is closed, the app bar shows a small `.chip` "🎙 3 of 8" linking to the note. Accessible name "Writing out Lecture 5, 3 of 8 parts". While waiting it reads "🎙 Waiting". It goes away when the job ends. On phone it sits left of the sound toggle and doesn't push the title onto two lines (it drops the emoji first if space is tight).
+**Header pill.** While a job runs in this tab and the dialog is closed, the app bar shows a small `.chip` "🎙 3 of 8" linking to the note. Accessible name "Writing out Lecture 5, 3 of 8 parts". While waiting it reads "🎙 Waiting". It goes away when the job ends. On phone it sits left of the sound toggle and doesn't push the title onto two lines: under 400 px it shrinks to "3/8" (or "⏳" while waiting), still at least 44 × 44 px, with the same accessible name, and the header never scrolls sideways at 375 px.
 
 ### 6.6 The note while it's being written
 The note exists from the moment writing out starts, titled "Recording: <name>" as in section 4.
@@ -244,7 +245,7 @@ The note exists from the moment writing out starts, titled "Recording: <name>" a
 ```
   🎙 Writing out: 3 of 8 parts · about 50 min to go          [ Stop ]
 ```
-- Variants: "Waiting for free listening time, carrying on in about 4 min" · "Paused: open this page to carry on. It stops if left for a day." with [Continue] [Stop] (when no tab is driving it) · "Writing the summary…".
+- Variants: "Waiting for free listening time, carrying on in about 4 min" · "Paused: open this page to carry on. It stops if left for a day." with [Continue] [Stop] (when no tab is driving it) · "Paused: choose “lecture-5.mp3” again to carry on. It stops if left for a day." with [Choose lecture-5.mp3 again] [Stop] (an uploaded file whose tab closed) · "Writing the summary…".
 - **The note is read-only while it's being written out**, so new text can't clash with the student's edits. Under the status line, `.hint`: "You can edit this note once it's finished." Stop makes it editable straight away.
 - Other features can already use the words written so far (flashcards, quizzes, chat); nothing special is needed.
 
@@ -282,15 +283,18 @@ The note's card shows a **job strip** in place of its preview text, and the card
 | Waiting (busy) | "Waiting" | "3 of 8 parts · carrying on in about 4 min" | Open note · Stop |
 | Running in another tab or device | "Writing out" | "3 of 8 parts · on another tab" | Open note · Stop |
 | Paused (no tab driving it) | "Paused" | "3 of 8 parts · carry on within 18 h or it stops" | **Continue** (primary) · Stop |
+| Paused (uploaded file, its tab closed) | "Paused" | "3 of 8 parts · choose lecture-5.mp3 again to carry on" | **Choose lecture-5.mp3 again** (primary) · Stop |
 | Writing the summary | "Summary" | "All 8 parts written out" | Open note |
 
-- **Continue** picks the job up in this tab, on any device (the parts wait in Storage). `click`. The strip switches to "Running in this tab".
+- **Continue** picks the job up in this tab, on any device. For an in-app recording the parts wait in Storage. For an uploaded file only the next part or two are in Storage, so once they're used up the strip asks for the file again. `click`. The strip switches to "Running in this tab".
+- **Choose <file> again** opens the file picker. The file must have the same name, size and length (within a second) as the one first chosen; otherwise, `.error-text` with `role="alert"` and `boop`: "That isn't the same file. Choose “Lecture 5” (1:12:40) to carry on." On a phone, only MP3 and WAV can be picked up again (the same rule as 6.4). Once accepted, it carries on from the next part that isn't written out; nothing is redone. Its accessible name is "Choose lecture-5.mp3 again to carry on writing out Lecture 5".
 - **Stop** opens a confirm: "Stop writing out <name>? We'll keep the 3 parts already written out and delete the rest of the recording. You can't undo this." [Keep going] [Stop]. Focus starts on **Keep going**. Confirming plays `tear`, deletes the remaining parts, makes the note editable, and puts at the end of its first line: "We stopped after 30:00 of 1:12:40, so there's no summary." No summary is made after a stop. The go still counts (listening was used).
 - When the job ends (done or stopped), the strip goes and the card is an ordinary note card again, in its usual place.
 - **Loading:** the strip shows a `.skeleton` bar and line while the job's state loads. **Error** loading the state: "Couldn't check how it's going." [Try again]. No job: nothing extra, and the empty notes box (2.2) is unchanged.
 
 ### 6.8 Stopped after a day untouched
 - A job that nobody has driven or continued for **24 hours** is stopped: leftover parts are deleted, the note keeps what was written and becomes editable. (The daily clean-up runs once a day, and the app also checks whenever the student opens a page, so it can take up to a day longer for the audio to go; the note is fine either way.)
+- Separately, the daily clean-up deletes **any part that has been in Storage for more than a day since it was uploaded**, even if its job is still going (a part is normally deleted as soon as it's written out). So no part is ever kept for more than about two days. If a part of a running job was swept, an in-app recording writes "(we couldn't write out this part)" for it, and an uploaded file asks for the file again.
 - The note's first line ends with: "We stopped writing this out after a day away, and deleted the rest of the recording. 3 of 8 parts were written out."
 - Waiting for tomorrow's listening time with a StudyNest tab open doesn't count as untouched.
 - No toast or sound; the student finds it in the note.

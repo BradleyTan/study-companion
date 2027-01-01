@@ -934,6 +934,14 @@ do $$ begin
     values ('bbbbbbbb-0000-0000-0000-000000000002', '5a000000-0000-0000-0000-000000000001', 'Not my subject', current_date, 1, '[60]', 60, 1000);
   raise exception 'RLS TEST FAILED: a recording job on another student''s subject accepted';
 exception when foreign_key_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set source = 'url' where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: a job source other than recorded/file accepted';
+exception when check_violation then null; end $$;
+do $$ begin
+  update public.recording_jobs set total_bytes = 402653185 where id = '5a000000-0000-0000-0000-0000000000e1';
+  raise exception 'RLS TEST FAILED: a job over 384 MB accepted';
+exception when check_violation then null; end $$;
 -- Listening time: taken atomically up to the day's cap, given back, never below 0.
 select pg_temp.check(public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date - 2, 7000, 7200), 'listening time reserved');
 select pg_temp.check(not public.ai_audio_reserve('aaaaaaaa-0000-0000-0000-000000000001', current_date - 2, 300, 7200), 'listening time past the cap refused');

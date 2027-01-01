@@ -52,9 +52,15 @@ export async function uploadDemoRecordingPart(form: FormData): Promise<ActionRes
   const parsed = recordingPartUploadInput.safeParse({ jobId: form.get("jobId"), index: Number(form.get("index")), size: file instanceof File ? file.size : 0 });
   if (!(file instanceof File) || !parsed.success || file.size > PART_MAX_BYTES) return { ok: false, error: "That upload didn't go through. Try again." };
   const job = await (await getRepo()).getRecordingJob();
-  if (!job || job.id !== parsed.data.jobId || job.status !== "uploading" || parsed.data.index >= job.partCount) return { ok: false, error: "This recording isn't uploading any more." };
+  if (!job || job.id !== parsed.data.jobId || !jobs.partUploadAllowed(job, parsed.data.index)) return { ok: false, error: "This recording isn't uploading any more." };
   store.files.set(recordingPartPath(user.id, job.id, parsed.data.index), new Uint8Array(await file.arrayBuffer()));
-  return { ok: true };
+  const done = await jobs.recordingPartUploaded({ jobId: job.id, index: parsed.data.index });
+  return done.ok ? { ok: true } : done;
+}
+
+/** A part's signed upload finished (Supabase): it counts as waiting in Storage. */
+export async function recordingPartUploaded(raw: unknown) {
+  return jobs.recordingPartUploaded(raw);
 }
 
 export async function finishRecordingUpload(raw: unknown) {

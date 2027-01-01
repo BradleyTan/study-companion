@@ -94,3 +94,101 @@ The Playwright MCP isn't available in this session, so I explored by hand with s
 - F9: moot, the cache is removed.
 - F10: pre-existing flaky `review.test.ts`, not touched here.
 - QA test files ported to the new API; `recording.spec.ts`, `recording-qa.spec.ts` and `feedback-qa.spec.ts`: 54 passed, 10 skipped by design. Vitest: 881 passed, 1 failed (the flaky review test).
+
+---
+
+# QA sign-off: long recordings, up to 2 hours in parts (recording-notes.md section 6)
+
+**Result: FAIL** (2027-01-01) for developer commit `064e86d` on `claude/project-thread-v4367z`.
+
+Tested against spec `docs/design/screens/recording-notes.md` section 6 (and the changed lines in 0 to 3), and against the plan `long-recordings-plan.md`. I changed no application code and committed nothing.
+
+In demo mode the feature works end to end. The browser splits the file correctly, and these all behave to spec: uploading, writing out part by part, time marks, summary steps, Stop, the 24 h stale stop, busy and "used up" waits, the read-only note, the job strip, the header pill, the quotas and the accessibility wiring. The 10-minute one-step flow still passes all its tests.
+
+It fails sign-off for four reasons:
+
+1. **LR-1 (High).** If a laptop sleeps during an in-app recording, the whole recording is lost. The part length is measured in wall-clock time, so a sleep makes a part "longer than 10 minutes". The server's validation then refuses Make notes and shows a raw Zod message.
+2. **LR-2 (Medium).** At 375 px the header overflows sideways while the recording pill shows (a Definition of done item).
+3. **LR-3 / LR-4 (Medium).** Deleting the job row is check-then-act, not atomic. Two drivers (a duplicated tab) or two parallel page loads can give back a go or listening time twice, or send one part to Groq twice.
+4. **LR-10 (Medium).** A tab that was already open never picks up a job started elsewhere. It shows the job's note as an ordinary card, with no Continue or Stop, until a full reload.
+
+## Automated
+| Suite | Result |
+|---|---|
+| `tsc --noEmit` | Clean |
+| `eslint .` | Clean |
+| Vitest (full) | **964 passed, 3 expected-fail, 0 failed** (70 files). The known flaky `review.test.ts` undo test passed this run, and failed once in the baseline run before my tests were added. The 3 expected-fail tests (`it.fails`) document LR-3, LR-4 and LR-6: they pass while the bug exists and will flag when it's fixed. |
+| e2e: `recording.spec.ts`, `recording-qa.spec.ts`, `recording-long.spec.ts`, new `recording-long-qa.spec.ts`, `feedback-qa.spec.ts` (desktop and Pixel 7) | **82 passed, 10 skipped, 0 failed**, plus the LR-10 test added after that run (2 passed, both projects). The skips are the fake-microphone and desktop-only message tests, by design. The `test.fail` tests in `recording-long-qa.spec.ts` (LR-1, LR-2, LR-10) are confirmed to fail for the stated reason: the raw error text "Too big: expected number to be <=675", the menu button's right edge at 385.8 px, and 0 job strips. |
+
+New QA test files:
+- `src/lib/recording/split.qa.test.ts`, 16 tests. MP3 with ID3v2, a Xing frame, junk mid-stream and ID3v1: parts are contiguous, start on a real frame, and are ≤ 600 s and < 24 MB. A 2-hour 320 kbps MP3, read in slices, stays ≤ 16 parts. Six 2-hour WAV formats run through the same decision as `prepare.ts`, and each stays ≤ 16 parts, < 24 MB and ≤ 600 s. Each part's header states its own data size. An odd-sized chunk is skipped with its pad byte. `PcmToMono` gives the same output whatever the chunk sizes. LR-6 and LR-8 are documented here.
+- `src/lib/recording/long.qa.test.ts`, 5 tests: clock format past an hour, the 1:55:00 boundary, the time hint, time marks, and the "used up for today" strip and status line.
+- `src/server/recording-job.qa.test.ts`, 14 tests (demo repo, Groq only as a stubbed `fetch`):
+  - Quotas: 3 a day across long and short recordings. Cancel gives the go back; Stop and Done keep it. After a 2-hour job a short recording is refused with `audio_limit`. Unheard time is refunded minus the slack, and a failed part isn't charged.
+  - The note: h:mm:ss marks past an hour, and the summary goes above "What was said". A part measured over 675 s is refused as past the length.
+  - Waits and stale stop: a busy wait lasts at least 30 s and keeps the part. An "allowance" wait with a tab open keeps the job alive; with every tab closed it stops after 24 h, refunds and keeps the go. The stale check uses `touchedAt`.
+  - Drivers: a second tab waits, and takes over once the first has been quiet for 90 s. LR-3, LR-4 and LR-7 are documented here.
+- `e2e/recording-long-qa.spec.ts`, 10 tests:
+  - Header pill: accessible name, link, toast when done.
+  - Tab closed mid-job: the new tab shows "on another tab", then Paused with Continue ("Continue writing out Mitosis"), axe clean, and finishes after Continue.
+  - A second tab: progress only, no Continue, no pill.
+  - Stop confirm by keyboard: focus starts on Keep going; Escape closes it and focus returns to Stop.
+  - Cancel while uploading: the confirm focuses Keep uploading; the go and listening time come back.
+  - 375 px, dark mode, reduced motion: Keep working sits on top, both buttons ≥ 44 px, the bar has no transition, the strip and status line fit, and axe is clean in the dialog, strip and note view.
+  - Closing after 11 minutes of recording asks "Throw away this 11-minute recording?" with focus on Keep recording.
+  - LR-1, LR-2 and LR-10 as `test.fail`.
+
+## What was tested, and results
+| Area | Result |
+|---|---|
+| MP3 cuts | Pass. Cuts fall on validated frames; the ID3v2 tag and Xing frame are skipped; junk is resynced; parts are contiguous, ≤ 600 s and < 24 MB. See LR-6 for a trailing sliver. |
+| WAV cuts and headers | Pass. Cuts fall on sample frames, and each part's 44-byte header matches its data. Large WAVs are turned into 16 kHz mono and stay ≤ 16 parts. See LR-8 (metadata over 64 KB). |
+| "X of N parts" shows the real N | Pass. Uploads show N of N; the recorded clip says "2:00:00 recorded · 12 parts" (existing QA test). |
+| Resume after reload | Pass (developer test). |
+| Resume after tab close: Paused, then Continue | Pass. The closed tab counts as "on another tab" for up to 90 s before Continue appears (by design, `RECORDING_DRIVER_STALE_MS`). |
+| One-tab driver | Pass for different tabs. Fail for a duplicated tab (LR-3). |
+| Stop: strip, note, confirm focus, Escape, `tear` | Pass. See LR-5 for a narrow race. |
+| 24 h stale stop, cron sweep, "allowance" wait keeps alive | Pass. |
+| Busy wait (Retry-After, at least 30 s, part kept, no re-ask before the wait ends) | Pass. |
+| Quotas: 3 a day, 2 h a day, refunds on Cancel and Stop, go kept on Stop | Pass, except the double refund race (LR-4). |
+| Read-only note while writing (`aria-readonly`, `aria-describedby` hint, server refuses `saveNote`) | Pass. |
+| Summary steps (~20-minute windows, then a final summary above "What was said") | Pass. See LR-12 (a window is lost on reload). |
+| 375 px | Dialog, strip and note content pass. Header fails (LR-2). |
+| Accessibility: progressbars with `aria-valuetext`, polite live regions per place, full names on Continue and Stop, confirms start on the safe choice, axe clean | Pass. |
+| Sounds (code review): `click` on buttons, `tear` on Stop, `boop` on refusals, `pop` when done in the driving tab only, nothing for parts or waits | Pass. |
+| Reduced motion: no pulse, no `.para-in` fade, bar transition 0 s | Pass. |
+| 10-minute flow | Pass. `recording.spec.ts` and `recording-qa.spec.ts` are all green. |
+
+## Bugs found
+| ID | Severity | Where | What, and how to reproduce |
+|---|---|---|---|
+| LR-1 | **High** | `src/components/recording/recording-dialog.tsx:204`, `:227`; `src/lib/validation.ts:313`; `recording-dialog.tsx:480` | **A sleep mid-recording loses the recording.** The clock and each part's `sec` are wall-clock time. If the laptop sleeps (or the page is frozen) for more than about 75 s while recording, no audio is captured, but on waking the current part is stamped with the whole gap, for example 25 minutes. `startRecordingJob` refuses parts over 675 s, the dialog shows the raw Zod text "Too big: expected number to be <=675", and the only way on is "Start again", which throws the recording away. The clock and the daily limit also count the sleep. **Repro:** `e2e/recording-long-qa.spec.ts`, "finding LR-1": fake microphone, `page.clock` jumps 25 minutes at once, Stop, Make notes. **Fix idea:** notice a jump between ticks (a gap of more than a few seconds means time that wasn't recorded) and bank only the time actually recorded. Or cap a part's claimed `sec` at 600 + slack and let the server measure. Never show Zod text. |
+| LR-2 | Medium | `src/components/recording/job-provider.tsx:227` and the app header | **The header overflows at 375 px while the pill shows.** The pill ("0 of 3", 60 px) pushes the ⋯ menu to x = 385.8, so every page scrolls sideways by about 11 px. The spec (6.5, 6.12) says the pill must not push things. **Repro:** "finding LR-2". |
+| LR-3 | Medium | `job-provider.tsx:46` (`tabId` is kept in sessionStorage), `src/server/recording-job.ts:314`, `:437-443` | **A duplicated tab drives twice.** "Duplicate tab" and `window.open` copy sessionStorage, so both tabs have the same driver id and the same job id, and the server's claim accepts both. Both requests can send one part to Groq (confirmed: two transcription calls for one part). At the end, `finish()` can run twice, because `getRecordingJob` followed by `deleteRecordingJob` isn't atomic: the go is settled twice, unheard time is refunded twice, and two gpt-oss-120b summaries are made. **Repro:** `recording-job.qa.test.ts`, "finding LR-3" (`it.fails`). **Fix idea:** make `deleteRecordingJob` conditional and return whether it deleted (`delete … returning id`), and settle or refund only when it did. Give each page its own id on load, not one kept in sessionStorage. |
+| LR-4 | Medium | `src/server/recording-job.ts:97-98`, `:103-108`, `:116-121`; called in parallel by `src/app/(app)/layout.tsx:31` and `src/app/(app)/subjects/[id]/page.tsx:56` | **A stale upload is cancelled twice.** The layout and the page both call `loadRecordingJob` for one navigation. A stale upload is then cancelled twice, and `settleAi(false)` runs twice. Confirmed: the student's go count falls from 2 to 0, so they get a free extra recording. A day-stale running job would also be ended twice (a double refund and two note writes). **Repro:** "finding LR-4" (`it.fails`). **Fix:** the same atomic delete as LR-3, or keep clean-up out of page reads. |
+| LR-10 | Medium | `src/components/recording/job-provider.tsx:56` | **An already-open tab doesn't see a new job.** `useState(initialJob)` is seeded once; the app layout stays mounted, and later `initialJob` props (from `router.refresh` or navigation) are ignored. The poll runs only when a job is already known. A tab opened before the job started shows the job's note as an ordinary card, with no strip, Continue or Stop, until a full reload. The note page shows "Finishing…" and stays read-only. **Repro:** "finding LR-10" (`test.fail`). |
+| LR-11 | Medium (risk) | `src/lib/limits/ai.ts:46` (`JOB_MAX_BYTES` = 300 MB), `src/server/recording-job.ts:337-372` | **Storage and egress on the free plan.** One job may park up to 300 MB: a 2-hour 320 kbps MP3 is 288 MB, and a 2-hour WAV becomes 230 MB of 16 kHz mono. The parts stay in Storage through busy and "used up for today" waits, which can last overnight. Each job is also downloaded once by the server. As I understand Supabase's free plan (1 GB of storage, about 5 GB of egress a month; please check the current limits), four such uploads at once would fill Storage and break every student's file uploads, and around 15 to 20 of them would use a month's egress. In-app recordings (about 29 MB for 2 hours) are fine. **Suggest:** a much lower per-job cap (for example about 120 MB), or turning high-bitrate or long WAV files into smaller files on computers. Also track Storage use in the daily sweep. For Bradley (free-plan risk). |
+| LR-12 | Low-Medium | `src/server/recording-job.ts:400-403` | **A window summary is lost on reload.** `summariseWindow(...).catch(() => [])` also swallows `AiCancelled`, and the next line still clears `windowText`. A reload or closed tab during a ~20-minute window summary loses that window for good. The final summary then leaves those minutes out, and there is no fallback to the transcript because `summaries` isn't empty. **Fix:** keep `windowText` on failure or cancel. |
+| LR-5 | Low | `src/server/recording-job.ts:393-396` vs `endJob` `:116-128` | **Stop racing a part can leave a wrong first line.** If Stop lands between `writePart`'s guarded update and its `saveDoc`, `saveDoc` writes back the "Still writing: n of N" intro after `endJob` wrote "We stopped after…". The note is editable but its first line is wrong. **Fix:** save the note only while the job row still exists. |
+| LR-6 | Low | `src/lib/recording/split.ts:329-335`; the in-app recorder too | **A trailing sliver part.** Summing frame lengths in floating point goes a hair over 600 s one frame early, so exactly 2 hours of MP3 makes 12 × 599.976 s plus a 13th part of 0.288 s. Any recording just over a multiple of 10 minutes makes a sliver (the in-app recorder too). Groq bills each request as at least 10 s, and Whisper tends to invent words ("Thank you.") on near-silence. **Fix:** fold a last part under a few seconds into the one before (`PART_SLACK_SEC` allows it), and compare with a small epsilon. **Test:** `split.qa.test.ts` (`it.fails`). |
+| LR-7 | Low | `src/components/recording/recording-dialog.tsx:542-552` (Escape on the upload-error step), `recording-job.ts:43` | **An abandoned upload blocks new long recordings.** Closing the dialog on the "We couldn't upload part N" step (or the finish error) doesn't cancel the job. For up to 10 minutes, the next long recording is refused with "You're already writing out a long recording (<name>, 0 of N)", which is misleading, and the dialog's own state shows no job. **Test:** `recording-job.qa.test.ts`. **Fix:** cancel the job when the dialog closes in those states. |
+| LR-8 | Low | `src/components/recording/prepare.ts:29` | **Big WAV metadata forces a full decode.** Only the first 64 KB is read for the WAV header, so a WAV with a large `bext`, `LIST` or cover chunk before `data` falls back to a full-memory decode, even on a phone, where the phone rule doesn't apply to WAV. **Fix:** walk the chunks with further reads. **Test:** `split.qa.test.ts`. |
+| LR-9 | Low | `src/components/recording/recording-dialog.tsx:761` | **An invisible confirm keeps the page inert.** Stop in "Stop uploading?" closes the outer dialog straight away, but the confirm stays open in the top layer (invisible and modal, so the page is inert) until `cancelRecordingJob` returns. In demo mode that means until the current part's upload action finishes, because server actions run one at a time. A click on "From a recording" in that window does nothing (seen in 2 of 3 runs on mobile). **Fix:** `setConfirm(null)` synchronously before the await. |
+| LR-13 | Low | `src/server/recording-job.ts:344-345` | **A read error loses a part.** A missing or unreadable part (`readFile` gives null on any Storage error) is marked "(we couldn't write out this part)" at once, without the 3 tries a Groq failure gets. A brief Storage hiccup loses 10 minutes of the lecture. |
+| LR-14 | Low | `src/server/recording-job.ts:43`, `:207` | **A slow upload can be cancelled mid-part.** `touchedAt` moves only when an upload target is requested. A 24 MB part on a connection under about 0.3 Mbit/s takes more than 10 minutes, and any page load in that time cancels the job mid-upload. |
+| LR-15 | Low (privacy copy) | `src/app/privacy/page.tsx:60`, `recording-job.ts:320` | **Privacy page says "never longer than a day".** Parts are deleted after a day *untouched*. A job waiting for tomorrow's listening time with a tab open is touched by every poll, so its parts can stay longer. Either reword the page or add a maximum age from `createdAt`. For the security engineer. |
+| LR-16 | Low | `job-provider.tsx:156` | **Other tabs show "Paused" while a tab is still driving.** During a "used up for today" wait the driving tab asks only every 10 minutes, so its claim (90 s) lapses. Other tabs and devices then show "Paused … carry on within N h" with Continue while a tab is still driving. If they press Continue they take over (harmless), but the state shown is wrong. |
+
+## Developer risks checked
+- **Parts kept in Storage during waits.** Confirmed by design, and tested: the part is kept on busy and "used up" waits and deleted after it's written or after 3 failures. The cost is LR-11 (Storage), plus LR-15 (privacy copy).
+- **`PART_SLACK_SEC = 75`.** Enough for a throttled background tab: Chrome runs timers at most once a minute, so a part ends by about 660 s, and the existing clock test passes. Not enough for sleep or a frozen page (LR-1). The server also refuses any part measured over 675 s as "past the length", which would hit a frozen-tab part even if validation let it through.
+- **Storage use per job.** Up to 300 MB (`JOB_MAX_BYTES`); see LR-11. Orphaned parts (for example after a subject is deleted, when the job row cascades away) are removed by the daily sweep once they're old, so nothing leaks for good.
+
+## Not covered
+- Real Supabase Storage, RLS on `recording_jobs`, and the cron in production (demo mode only; RLS is in `supabase/tests/10_rls.sql`, for the security engineer).
+- Real Groq busy and "used up" answers end to end in a browser. Server logic is tested with a stubbed `fetch`; e2e can't stub the server's `fetch` in a production build.
+- MediaRecorder rotation gaps (a few ms of audio at each 10-minute boundary) and screen lock on real phones.
+- The Playwright MCP wasn't available; hand exploration used scripted Playwright probes, a DOM overflow report and a 375 px screenshot of the header.
+
+## For the re-test
+Fix LR-1, LR-2, LR-3/LR-4 and LR-10. Then remove `test.fail` / `it.fails` from the matching tests, and re-run the Vitest and e2e suites above.

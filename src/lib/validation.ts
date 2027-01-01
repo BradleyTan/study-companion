@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { JOB_MAX_PARTS, PART_MAX_BYTES, PART_MAX_SEC, PART_SLACK_SEC } from "./limits/ai";
+import { JOB_MAX_PARTS, PART_MAX_BYTES, RECORDING_LONG_MAX_SEC } from "./limits/ai";
 import { EXAM_COPY, isExamDate } from "./progress/exam";
 import { safeTimeZone } from "./srs/due";
 import { MAX_PLANNED_SEC, MIN_LOG_SEC, RANGES } from "./timer/machine";
@@ -309,12 +309,24 @@ export const startRecordingJobInput = z.object({
   name: recordingName,
   /** The parts' type, for their uploads' content type only: the server checks the bytes. */
   ext: audioExt,
+  /** Made in StudyNest (every part uploaded first) or an uploaded file (parts just in time). */
+  source: z.enum(["recorded", "file"]).default("recorded"),
+  /** An uploaded file's name and size, to check it's the same file if it has to be chosen again. */
+  fileName: z.string().min(1).max(255).optional(),
+  fileSize: z.number().int().positive().max(4294967296).optional(),
   parts: z.array(z.object({
-    sec: z.number().positive().max(PART_MAX_SEC + PART_SLACK_SEC),
+    // A hint only (QA LR-1: a part claimed too long must never lose a recording): the server caps
+    // each at 10 minutes plus slack and measures every part before sending it.
+    sec: z.number().positive().max(RECORDING_LONG_MAX_SEC),
     size: z.number().int().positive().max(PART_MAX_BYTES, "A part must be under 24 MB."),
   })).min(1).max(JOB_MAX_PARTS),
 });
 export const recordingPartUploadInput = z.object({ jobId: id, index: z.number().int().min(0).max(JOB_MAX_PARTS - 1), size: z.number().int().positive().max(PART_MAX_BYTES, "A part must be under 24 MB.") });
+/** A part finished uploading (its signed upload returned). */
+export const recordingPartUploadedInput = z.object({ jobId: id, index: z.number().int().min(0).max(JOB_MAX_PARTS - 1) });
 export const recordingJobInput = z.object({ jobId: id });
-/** One more part written out, asked by the tab that drives the job (`driver` is that tab's random id). */
-export const recordingPartInput = z.object({ jobId: id, driver: id });
+/**
+ * One more part written out, asked by the tab that drives the job. `driver` is a random id made on
+ * each page load (QA LR-3); `previous` is the id this tab used before a reload, so it can carry on.
+ */
+export const recordingPartInput = z.object({ jobId: id, driver: id, previous: id.optional() });

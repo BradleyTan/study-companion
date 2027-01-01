@@ -2,6 +2,7 @@ import "server-only";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/supabase/server";
 import { store } from "./repo/demo";
 import type { CurrentUser } from "./session";
+import { RECORDING_PART_MAX_AGE_MS } from "@/lib/limits/ai";
 
 const BUCKET = "sources";
 
@@ -154,14 +155,17 @@ export async function sweepStaleRecordings(now = Date.now(), liveJobs: (ids: str
       const entries = data ?? [];
       // Files straight in recordings/ (the one-step upload).
       await remove(entries.filter((o) => o.name && o.id && old(o)).map((o) => `${f.name}/recordings/${o.name}`));
-      // Folders in recordings/ are long recordings' parts: swept only when their job is gone.
+      // Folders in recordings/ are long recordings' parts: swept when their job is gone, and any part
+      // older than a day whatever its job is doing (the privacy page's promise, QA LR-15). A file's part
+      // swept while its job waits is simply asked for again; a recorded one is marked after 3 tries.
       const jobFolders = entries.filter((o) => o.name && !o.id && UUID.test(o.name)).map((o) => o.name);
       if (!jobFolders.length) continue;
       const live = await liveJobs(jobFolders);
+      const dayOld = (o: { created_at?: string | null }) => !o.created_at || now - Date.parse(o.created_at) > RECORDING_PART_MAX_AGE_MS;
       for (const job of jobFolders) {
-        if (live.has(job)) continue;
         const { data: parts } = await db.list(`${f.name}/recordings/${job}`, { limit: 100 });
-        await remove((parts ?? []).filter((o) => o.name && o.id && old(o)).map((o) => `${f.name}/recordings/${job}/${o.name}`));
+        const gone = !live.has(job);
+        await remove((parts ?? []).filter((o) => o.name && o.id && (gone ? old(o) : dayOld(o))).map((o) => `${f.name}/recordings/${job}/${o.name}`));
       }
     }
     if (!folders || folders.length < 1000) break;

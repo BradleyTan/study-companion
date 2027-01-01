@@ -42,8 +42,17 @@ export const PART_SLACK_SEC = 75;
 export const PART_MAX_BYTES = 24 * 1024 * 1024 - 64 * 1024;
 /** Most parts in one recording (12 ten-minute parts; a big WAV's parts are shorter). */
 export const JOB_MAX_PARTS = 16;
-/** Most bytes one long recording may park in Storage at once (2 hours of 320 kbps MP3 fits; bigger WAVs are converted to 16 kHz mono first). */
-export const JOB_MAX_BYTES = 300 * 1024 * 1024;
+/**
+ * Most bytes a recording made in StudyNest may have in Storage at once: all its parts are uploaded
+ * before writing out starts (2 hours at 32 kbps is about 29 MB). Uploaded files never park whole:
+ * their parts go up just in time, at most FILE_PARTS_WAITING at once (under 48 MB). Supabase's free
+ * plan has 1 GB of Storage for everyone (QA LR-11).
+ */
+export const JOB_MAX_BYTES = 64 * 1024 * 1024;
+/** An uploaded file's parts waiting in Storage at once: the one being written out and the next. */
+export const FILE_PARTS_WAITING = 2;
+/** A part file older than this is deleted by the daily clean-up, whatever its job is doing (privacy page). */
+export const RECORDING_PART_MAX_AGE_MS = 24 * 3600_000;
 /** Parts per ~20-minute summary (gpt-oss-20b), before the final summary (gpt-oss-120b). */
 export const SUMMARY_WINDOW_PARTS = 2;
 /** A long recording nobody has driven or continued for this long is stopped (6.8). */

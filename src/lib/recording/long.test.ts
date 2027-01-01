@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendPart, asLongDoc, etaText, listeningLeftText, longDocText, longIntro, recordHint, recordLimitSec, spanText, spokenSpan, startLongDoc, statusLineText, stoppedAtText, stripText, timeMark, transcriptOf, waitText, withIntro, withSummary } from "./long";
+import { appendPart, creditMs, asLongDoc, etaText, listeningLeftText, longDocText, longIntro, recordHint, recordLimitSec, spanText, spokenSpan, startLongDoc, statusLineText, stoppedAtText, stripText, timeMark, transcriptOf, waitText, withIntro, withSummary } from "./long";
 
 describe("time in words", () => {
   it("spans", () => {
@@ -105,5 +105,22 @@ describe("job strip and status line words", () => {
     expect(statusLineText("waiting", facts)).toBe("Waiting for free listening time, carrying on in about 4 min");
     expect(statusLineText("paused", facts)).toBe("Paused: open this page to carry on. It stops if left for a day.");
     expect(statusLineText("summary", facts)).toBe("Writing the summary…");
+  });
+});
+
+describe("recorded time, not wall-clock time (QA LR-1)", () => {
+  it("counts gaps up to 75 s in full (a busy or throttled tab)", () => {
+    expect(creditMs(250, 0)).toBe(250);
+    expect(creditMs(60_000, 0)).toBe(60_000);
+  });
+  it("counts only the audio that arrived across a sleep", () => {
+    expect(creditMs(25 * 60_000, 2000)).toBe(2000);
+    expect(creditMs(25 * 60_000, 0)).toBe(0);
+    expect(creditMs(-5, 100)).toBe(0);
+  });
+  it("words for a file that has to be chosen again", () => {
+    const facts = { partsDone: 3, partCount: 8, leftSec: 3000, waitSec: null, waitReason: null, staleInSec: 3600, fileName: "lecture-5.mp3" };
+    expect(stripText("needs_file", facts)).toEqual({ chip: "Paused", line: "3 of 8 parts · choose lecture-5.mp3 again to carry on" });
+    expect(statusLineText("needs_file", facts)).toBe("Paused: choose “lecture-5.mp3” again to carry on. It stops if left for a day.");
   });
 });

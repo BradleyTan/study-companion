@@ -79,20 +79,23 @@ test("a 25-minute WAV is cut into 3 parts, uploaded, written out and summarised"
   await expect(again.getByTestId("listening-left")).toHaveText("1 h 35 min of listening left today.");
 });
 
-test("reloading the page carries on writing out; the job strip shows it first in the list", async ({ page }) => {
+test("reloading the page carries on writing out; the job strip shows it first and asks for the file again for its last part", async ({ page }) => {
   test.slow();
   await openSubject(page, "History");
-  // Slow each part down a little so the reload lands mid-job.
-  await page.route("**/api/recording/part", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  // Slow each part down so the reload lands before the third part has gone up.
+  await page.route("**/api/recording/part", async (route) => { await new Promise((r) => setTimeout(r, 3000)); await route.continue().catch(() => {}); });
   const dialog = await startLong(page, "Tudors");
   await dialog.getByRole("button", { name: "Keep working" }).click();
   await page.reload();
   const strip = page.getByTestId("job-strip");
   await expect(strip).toBeVisible();
   await expect(strip).toContainText("Recording: Tudors");
-  await expect(strip.getByTestId("job-chip")).toHaveText(/Writing out|Summary/);
   await expect(strip.getByRole("progressbar")).toHaveAttribute("aria-valuetext", /of 3 parts/);
   await expectNoHorizontalScroll(page);
+  // The reload carried on with the two parts already uploaded; the file's last part needs the file.
+  await expect(strip.getByTestId("choose-file-again")).toBeVisible({ timeout: 60_000 });
+  await expect(strip.getByTestId("job-chip")).toHaveText("Paused");
+  await strip.getByTestId("choose-file-again-input").setInputFiles({ name: "lecture-5.wav", mimeType: "audio/wav", buffer: LONG });
   // Done: the strip goes and it is an ordinary note card again.
   await expect(strip).toBeHidden({ timeout: 60_000 });
   await expect(page.getByRole("link", { name: /Recording: Tudors/ })).toBeVisible();

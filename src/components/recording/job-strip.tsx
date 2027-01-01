@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { AUDIO_ACCEPT, audioExtFromMime, audioExtFromName, clockText } from "@/lib/recording/audio";
 import { asLongDoc, partsText, statusLineText, stripText } from "@/lib/recording/long";
 import type { Block } from "@/lib/recording/doc";
 import type { RecordingJobView } from "@/server/recording-job";
@@ -12,15 +13,63 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { ProgressBar } from "../ui/progress-bar";
 import { jobMode, useRecordingJob } from "./job-provider";
+import { isPhone, prepareParts, sameRecording } from "./prepare";
 
 // A long recording while it's written out: the job strip on the Notes list (6.7), and the note's
 // status line and read-only view (6.6). The job itself lives in RecordingJobProvider (app shell).
 
-/** The live job when it is still this one; null once it has ended (done, stopped, gone). */
+/**
+ * The live job when it is still this one; null once this tab has seen it end (done, stopped, gone).
+ * A job the app shell hadn't heard of yet (started in another tab) is handed to it (QA LR-10).
+ */
 function useLiveJob(initial: RecordingJobView) {
   const ctx = useRecordingJob();
-  const job = ctx ? (ctx.job?.id === initial.id ? ctx.job : null) : initial;
+  const adopt = ctx?.adopt;
+  useEffect(() => { adopt?.(initial); }, [adopt, initial]);
+  const job = !ctx ? initial : ctx.job?.id === initial.id ? ctx.job : ctx.isEnded(initial.id) ? null : initial;
   return { ctx, job };
+}
+
+/**
+ * Continue for an uploaded file whose parts aren't in this tab any more (a reload, another device):
+ * the same file is chosen again, checked (name, size, and that it cuts into the same parts) and
+ * writing out carries on from the next part (QA LR-11).
+ */
+function ChooseFileAgain({ job, size }: { job: RecordingJobView; size?: "sm" }) {
+  const ctx = useRecordingJob();
+  const { play } = useSound();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const errId = useId();
+  const name = job.fileName ?? "the file";
+  async function picked(file: File | undefined) {
+    if (input.current) input.current.value = "";
+    if (!file) return;
+    setErr(null);
+    const wrong = `That isn't the same file. Choose “${name}” (${clockText(job.totalSec)}) to carry on.`;
+    const fail = (text: string) => { play("boop"); setErr(text); setBusy(false); };
+    if (!sameRecording(job, file)) return fail(wrong);
+    const ext = audioExtFromName(file.name) ?? audioExtFromMime(file.type);
+    if (!ext) return fail(wrong);
+    if (ext !== "mp3" && ext !== "wav" && isPhone()) return fail(`On a phone, long recordings need to be MP3 or WAV. Carry on from a computer, or stop and keep what's written.`);
+    setBusy(true);
+    const res = await prepareParts(file, ext, () => {});
+    if (!res.ok) return fail(res.reason === "prepare_failed" ? "Your computer ran out of room to prepare this file. Try again on a computer with more free memory." : wrong);
+    if (!sameRecording(job, file, res.source)) return fail(wrong);
+    setBusy(false);
+    ctx?.drive(job, res.source);
+  }
+  return (
+    <>
+      <input ref={input} type="file" accept={AUDIO_ACCEPT} className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="choose-file-again-input" onChange={(e) => void picked(e.target.files?.[0])} />
+      <Button variant="primary" size={size} disabled={busy} aria-label={`Choose ${name} again to carry on writing out ${job.name}`} aria-describedby={err ? errId : undefined} data-testid="choose-file-again"
+        onClick={() => input.current?.click()}>
+        {busy ? "Preparing…" : "Choose file"}
+      </Button>
+      {err && <p id={errId} role="alert" className="error-text basis-full">{err}</p>}
+    </>
+  );
 }
 
 /** "Stop writing out <name>?" (6.7): focus starts on Keep going, the safe choice. */
@@ -60,7 +109,7 @@ export function JobStrip({ note, subjectId, subjectName, initialJob }: { note: N
   // Ended: an ordinary note card again.
   if (ctx && !job && !ctx.error) return <NoteRow note={note} subjectId={subjectId} subjectName={subjectName} />;
   const shown = job ?? initialJob;
-  const mode = jobMode(shown, !!ctx?.driving, ctx?.driverId ?? "");
+  const mode = jobMode(shown, !!ctx?.driving, ctx?.driverId ?? "", ctx?.needsFile(shown) ?? false);
   const { chip, line } = stripText(mode, shown);
   const value = mode === "summary" ? shown.partCount : shown.partsDone;
   return (
@@ -69,7 +118,7 @@ export function JobStrip({ note, subjectId, subjectName, initialJob }: { note: N
         <span id={titleId} className="min-w-0 flex-1 truncate text-lg font-bold" title={title}>
           <span aria-hidden="true">🎙 </span>{title}
         </span>
-        {!ctx?.error && <span className={`chip shrink-0 ${mode === "paused" ? "" : "chip-busy"}`} data-testid="job-chip">{chip}</span>}
+        {!ctx?.error && <span className={`chip shrink-0 ${mode === "paused" || mode === "needs_file" ? "" : "chip-busy"}`} data-testid="job-chip">{chip}</span>}
       </div>
       {ctx?.error ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -84,10 +133,13 @@ export function JobStrip({ note, subjectId, subjectName, initialJob }: { note: N
             <ProgressBar value={value / shown.partCount} />
           </div>
           <p className="hint" data-testid="job-line">{line}</p>
+          {ctx.driving && ctx.uploadTrouble && <p className="hint" role="status">We couldn&apos;t upload the next part. Trying again…</p>}
         </>
       )}
-      <div className="flex items-center justify-between gap-2">
-        {mode === "paused" ? (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {mode === "needs_file" ? (
+          <ChooseFileAgain job={shown} />
+        ) : mode === "paused" ? (
           <Button variant="primary" aria-label={`Continue writing out ${shown.name}`} data-testid="continue-job" onClick={() => ctx?.drive(shown)}>Continue</Button>
         ) : (
           <Link href={`/subjects/${subjectId}/notes/${note.id}`} className="btn" onClick={() => play("click")}>Open note</Link>
@@ -138,7 +190,7 @@ export function RecordingNoteView({ note, subjectId, subjectName, initialJob }: 
   }, [job, ctx?.driving, router]);
 
   const shown = job ?? initialJob;
-  const mode = jobMode(shown, !!ctx?.driving, ctx?.driverId ?? "");
+  const mode = jobMode(shown, !!ctx?.driving, ctx?.driverId ?? "", ctx?.needsFile(shown) ?? false);
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-3" data-testid="recording-note">
       <Link href={`/subjects/${subjectId}`} className="hint w-fit underline" onClick={() => play("click")}>← {subjectName}</Link>
@@ -147,6 +199,7 @@ export function RecordingNoteView({ note, subjectId, subjectName, initialJob }: 
         {!ended && (
           <div className="ml-auto flex shrink-0 gap-2">
             {mode === "paused" && <Button size="sm" variant="primary" aria-label={`Continue writing out ${shown.name}`} onClick={() => ctx?.drive(shown)}>Continue</Button>}
+            {mode === "needs_file" && <ChooseFileAgain job={shown} size="sm" />}
             {mode !== "summary" && <Button size="sm" aria-label={`Stop writing out ${shown.name}`} data-testid="stop-job" onClick={() => setConfirm(true)}>Stop</Button>}
           </div>
         )}

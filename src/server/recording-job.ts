@@ -7,7 +7,7 @@ import { summaryTask, toPassages, windowSummaryTask } from "@/lib/ai/tasks";
 import { runTranscription } from "@/lib/ai/transcribe";
 import { chunkPages } from "@/lib/extract/chunk";
 import {
-  AUDIO_SECONDS_PER_DAY, DAILY_ATTEMPTS, DAILY_LIMITS, JOB_MAX_BYTES, PART_MAX_SEC, PART_SLACK_SEC, PART_TRIES, RECORDING_DRIVER_STALE_MS, RECORDING_JOB_STALE_MS, RECORDING_LONG_MAX_SEC,
+  AUDIO_SECONDS_PER_DAY, DAILY_ATTEMPTS, DAILY_LIMITS, FILE_PARTS_WAITING, JOB_MAX_BYTES, PART_MAX_SEC, PART_SLACK_SEC, PART_TRIES, RECORDING_DRIVER_STALE_MS, RECORDING_JOB_STALE_MS, RECORDING_LONG_MAX_SEC,
   RECORDING_MAX_BYTES, SUMMARY_MAX_CHARS, SUMMARY_WINDOW_PARTS, type Quota,
 } from "@/lib/limits/ai";
 import { sniffAudio } from "@/lib/recording/audio";
@@ -15,11 +15,11 @@ import type { RecordingSummary } from "@/lib/recording/doc";
 import { appendPart, asLongDoc, longDocText, longIntro, startLongDoc, transcriptOf, withIntro, withSummary, type LongDoc, type LongNoteState, type PartOutcome } from "@/lib/recording/long";
 import { partStarts } from "@/lib/recording/split";
 import { hasSpeech, toParagraphs, transcriptText, wordCount } from "@/lib/recording/transcript";
-import { recordingJobInput, recordingPartInput, recordingPartUploadInput, startRecordingJobInput } from "@/lib/validation";
+import { recordingJobInput, recordingPartInput, recordingPartUploadedInput, recordingPartUploadInput, startRecordingJobInput } from "@/lib/validation";
 import { firstIssue, type ActionResult } from "./actions/result";
 import { appBudget, quotaFor, studentDay } from "./ai";
 import { measureAudio } from "./audio-length";
-import { createSignedUpload, readFile, recordingPartPath, removeFiles, removeRecordingParts } from "./files";
+import { createSignedUpload, readFile, recordingPartPath, removeFiles } from "./files";
 import { syncNoteChunks } from "./passages";
 import type { RecordingJob, Repo } from "./repo/types";
 import { getRepo, requireUser, type CurrentUser } from "./session";
@@ -39,8 +39,17 @@ const MAX_NOTES_PER_SUBJECT = 500;
 /** Measured lengths may run a little past what the browser said. */
 const LENGTH_SLACK_SEC = 15;
 const slackFor = (parts: number) => LENGTH_SLACK_SEC + 2 * parts;
-/** A job still uploading with no upload target asked for this long was left behind (the tab closed). */
-const UPLOAD_STALE_MS = 10 * 60_000;
+/**
+ * A job still uploading with no part asked for or finished for this long was left behind (the tab
+ * closed). Long enough for a 24 MB part on a slow connection (QA LR-14).
+ */
+const UPLOAD_STALE_MS = 30 * 60_000;
+/** A new long recording replaces an unfinished upload that has been quiet this long (QA LR-7). */
+const UPLOAD_REPLACE_MS = 2 * 60_000;
+/** How long one request may hold the current part (the route's limit is 300 s). */
+const PART_LOCK_MS = 330_000;
+/** While waiting for tomorrow's listening time the driving tab asks every 10 minutes, so it still holds the job (QA LR-16). */
+const ALLOWANCE_DRIVER_STALE_MS = 11 * 60_000;
 /** Longest note text the transcript may fill (the notes table allows 200,000 characters). */
 const NOTE_TRANSCRIPT_CHARS = 180_000;
 /** Demo mode and the no-key generator fake each part in about 2 seconds (6.1). */
@@ -67,13 +76,28 @@ export type RecordingJobView = {
   driver: string | null;
   /** Time left before it stops by itself when nobody drives it (6.7 "carry on within 18 h"). */
   staleInSec: number;
+  /** "file": an uploaded file, whose later parts are uploaded just in time from the tab that has it. */
+  source: RecordingJob["source"];
+  partsUploaded: number;
+  /** The uploaded file's name and size (to check it's the same file when it's chosen again). */
+  fileName: string | null;
+  fileSize: number | null;
+  /** Each part's length as cut, to check a file chosen again cuts the same way. */
+  partSecs: number[];
 };
+
+/** Whether the tab holding the job still counts as driving it (it asks less often while waiting for tomorrow). */
+function driverFresh(job: RecordingJob, now: number): boolean {
+  if (!job.driver || !job.drivenAt) return false;
+  const allowanceWait = job.waitReason === "allowance" && !!job.waitUntil && Date.parse(job.waitUntil) > now;
+  return now - Date.parse(job.drivenAt) < (allowanceWait ? ALLOWANCE_DRIVER_STALE_MS : RECORDING_DRIVER_STALE_MS);
+}
 
 export function jobView(job: RecordingJob, now = Date.now()): RecordingJobView {
   const starts = partStarts(job.partSecs);
   const doneSec = job.partsDone >= job.partCount ? job.totalSec : starts[job.partsDone] ?? 0;
   const wait = job.waitUntil ? Math.ceil((Date.parse(job.waitUntil) - now) / 1000) : 0;
-  const fresh = !!job.driver && !!job.drivenAt && now - Date.parse(job.drivenAt) < RECORDING_DRIVER_STALE_MS;
+  const fresh = driverFresh(job, now);
   return {
     id: job.id, subjectId: job.subjectId, noteId: job.noteId, name: job.name, status: job.status, partCount: job.partCount, partsDone: job.partsDone, totalSec: job.totalSec,
     leftSec: Math.max(0, Math.round(job.totalSec - doneSec)),
@@ -81,6 +105,7 @@ export function jobView(job: RecordingJob, now = Date.now()): RecordingJobView {
     waitReason: wait > 0 ? job.waitReason : null,
     driver: fresh ? job.driver : null,
     staleInSec: Math.max(0, Math.round((Date.parse(job.touchedAt) + RECORDING_JOB_STALE_MS - now) / 1000)),
+    source: job.source, partsUploaded: job.partsUploaded, fileName: job.fileName, fileSize: job.fileSize, partSecs: job.partSecs,
   };
 }
 
@@ -99,13 +124,21 @@ export async function loadRecordingJob(repo: Repo, user: CurrentUser, now = Date
   return job;
 }
 
-/** Cancel while uploading: nothing saved, parts deleted, the go and the listening time given back. */
-async function cancelJob(repo: Repo, user: CurrentUser, job: RecordingJob) {
-  await removeRecordingParts(user, job.id, job.partCount);
-  await repo.deleteRecordingJob(job.id);
+/**
+ * Cancel while uploading: nothing saved, parts deleted, the go and the listening time given back.
+ * The row goes first and only the call that deleted it gives anything back, so two page loads at
+ * once can't refund twice (QA LR-4). `remove` deletes Storage paths.
+ */
+async function cancelJobWith(repo: Repo, remove: (paths: string[]) => Promise<void>, userId: string, job: RecordingJob): Promise<boolean> {
+  if (!(await repo.deleteRecordingJob(job.id))) return false;
+  const paths: string[] = [];
+  for (let i = 0; i < job.partCount; i++) paths.push(recordingPartPath(userId, job.id, i));
+  await remove(paths);
   await repo.settleAi(job.day, "audio", false, 0, 0);
   await repo.refundAudioSeconds(job.day, job.totalSec);
+  return true;
 }
+const cancelJob = (repo: Repo, user: CurrentUser, job: RecordingJob) => cancelJobWith(repo, (p) => removeFiles(user, p), user.id, job);
 
 /**
  * Stops a running job (the student's Stop, a day untouched, or its note deleted): the parts not yet
@@ -113,19 +146,21 @@ async function cancelJob(repo: Repo, user: CurrentUser, job: RecordingJob) {
  * written with its first line saying why. The go still counts (listening was used). `remove`
  * deletes Storage paths (the student's own client, or the secret key in the daily clean-up).
  */
-export async function endJob(repo: Repo, remove: (paths: string[]) => Promise<void>, userId: string, job: RecordingJob, why: "stopped" | "stale" | "note_gone") {
+export async function endJob(repo: Repo, remove: (paths: string[]) => Promise<void>, userId: string, job: RecordingJob, why: "stopped" | "stale" | "note_gone"): Promise<boolean> {
+  // Only the call that deleted the row goes on (QA LR-3, LR-4): one refund, one note write.
+  if (!(await repo.deleteRecordingJob(job.id))) return false;
   const paths: string[] = [];
   for (let i = job.partsDone; i < job.partCount; i++) paths.push(recordingPartPath(userId, job.id, i));
   await remove(paths);
-  await repo.deleteRecordingJob(job.id);
   await repo.refundAudioSeconds(job.day, Math.max(0, job.totalSec - job.heardSec));
-  if (why === "note_gone" || !job.noteId) return;
+  if (why === "note_gone" || !job.noteId) return true;
   const note = await repo.getNote(job.noteId);
-  if (!note) return;
+  if (!note) return true;
   const state: LongNoteState = why === "stale"
     ? { kind: "stale", done: job.partsDone, total: job.partCount }
     : { kind: "stopped", writtenSec: job.partsDone >= job.partCount ? job.totalSec : partStarts(job.partSecs)[job.partsDone] ?? 0 };
   await saveDoc(repo, note.id, note.subjectId, note.title, withIntro(asLongDoc(note.contentJson), longIntro(job.name, job.totalSec, state)));
+  return true;
 }
 
 async function saveDoc(repo: Repo, noteId: string, subjectId: string, title: string, doc: LongDoc) {
@@ -157,19 +192,28 @@ export async function audioLeftSec(repo: Repo, day?: string): Promise<number> {
 export async function startRecordingJob(raw: unknown): Promise<ActionResult<{ result: JobStart }>> {
   const parsed = startRecordingJobInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
-  const { subjectId, name, parts } = parsed.data;
+  const { subjectId, name, parts, source } = parsed.data;
   const user = await requireUser();
   const repo = await getRepo();
   if (!(await repo.getSubject(subjectId))) return { ok: false, error: "Subject not found." };
   const quota = () => quotaFor(repo, "audio");
   const result = (r: JobStart) => ({ ok: true as const, result: r });
 
-  const running = await loadRecordingJob(repo, user);
+  let running = await loadRecordingJob(repo, user);
+  // An upload nobody has carried on with for a couple of minutes (a closed dialog or tab) gives way
+  // to the new recording, with its go and listening time given back (QA LR-7).
+  if (running && running.status === "uploading" && Date.now() - Date.parse(running.touchedAt) > UPLOAD_REPLACE_MS) {
+    await cancelJob(repo, user, running);
+    running = await loadRecordingJob(repo, user);
+  }
   if (running) return result({ status: "job_running", job: jobView(running), quota: await quota() });
   if ((await repo.listNotes(subjectId)).length >= MAX_NOTES_PER_SUBJECT) return result({ status: "full", quota: await quota() });
-  const totalSec = Math.ceil(parts.reduce((s, p) => s + p.sec, 0));
+  // The browser's lengths are hints (QA LR-1): each is capped at a part's most, and every part is measured.
+  const partSecs = parts.map((p) => Math.round(Math.min(p.sec, PART_MAX_SEC + PART_SLACK_SEC) * 10) / 10);
+  const totalSec = Math.ceil(partSecs.reduce((s, p) => s + p, 0));
   const totalBytes = parts.reduce((s, p) => s + p.size, 0);
-  if (totalSec > RECORDING_LONG_MAX_SEC + LENGTH_SLACK_SEC || totalBytes > JOB_MAX_BYTES) return result({ status: "too_long", quota: await quota() });
+  // A recording made here has all its parts in Storage at once, so it's capped; a file's parts go up just in time (LR-11).
+  if (totalSec > RECORDING_LONG_MAX_SEC + LENGTH_SLACK_SEC || (source === "recorded" && totalBytes > JOB_MAX_BYTES)) return result({ status: "too_long", quota: await quota() });
   const claimed = Math.min(totalSec, RECORDING_LONG_MAX_SEC);
 
   const day = await studentDay(repo);
@@ -180,7 +224,10 @@ export async function startRecordingJob(raw: unknown): Promise<ActionResult<{ re
     return result({ status: "limit", quota: await quota() });
   }
   try {
-    const job = await repo.createRecordingJob({ subjectId, name, day, partSecs: parts.map((p) => Math.round(p.sec * 10) / 10), totalSec: claimed, totalBytes });
+    const job = await repo.createRecordingJob({
+      subjectId, name, day, partSecs, totalSec: claimed, totalBytes, source,
+      fileName: source === "file" ? parsed.data.fileName ?? null : null, fileSize: source === "file" ? parsed.data.fileSize ?? null : null,
+    });
     return result({ status: "started", job: jobView(job), quota: await quota() });
   } catch (e) {
     await repo.settleAi(day, "audio", false, 0, 0);
@@ -195,7 +242,19 @@ export async function startRecordingJob(raw: unknown): Promise<ActionResult<{ re
 
 export type PartUpload = { mode: "supabase"; path: string; token: string } | { mode: "demo" };
 
-/** A one-time upload target for one part of the student's job, while it's uploading. */
+/**
+ * Whether part `index` may be uploaded now. A recording made here uploads every part before writing
+ * out starts. An uploaded file's parts go up just in time: the next one or a retry of one not yet
+ * written out, with at most FILE_PARTS_WAITING parts waiting in Storage (QA LR-11).
+ */
+export function partUploadAllowed(job: RecordingJob, index: number): boolean {
+  if (index >= job.partCount) return false;
+  if (job.source === "recorded") return job.status === "uploading";
+  if (job.status === "summary") return false;
+  return index >= job.partsDone && index <= job.partsUploaded && index < job.partsDone + FILE_PARTS_WAITING;
+}
+
+/** A one-time upload target for one part of the student's job (see partUploadAllowed). */
 export async function recordingPartUpload(raw: unknown): Promise<ActionResult<{ upload: PartUpload }>> {
   const parsed = recordingPartUploadInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
@@ -203,14 +262,27 @@ export async function recordingPartUpload(raw: unknown): Promise<ActionResult<{ 
   const user = await requireUser();
   const repo = await getRepo();
   const job = await repo.getRecordingJob();
-  if (!job || job.id !== jobId || job.status !== "uploading" || index >= job.partCount) return { ok: false, error: "This recording isn't uploading any more." };
+  if (!job || job.id !== jobId || !partUploadAllowed(job, index)) return { ok: false, error: "This recording isn't uploading any more." };
   await repo.updateRecordingJob(job.id, { partsUploaded: Math.max(job.partsUploaded, index), touchedAt: new Date().toISOString() });
   if (user.demo) return { ok: true, upload: { mode: "demo" } };
   const signed = await createSignedUpload(user, recordingPartPath(user.id, job.id, index));
   return { ok: true, upload: { mode: "supabase", path: signed.path, token: signed.token } };
 }
 
-/** The last part is uploaded: the note is made and writing out starts (6.5 step 3). */
+/** A part's upload finished: it counts as waiting in Storage (and the job as touched, LR-14). */
+export async function recordingPartUploaded(raw: unknown): Promise<ActionResult<{ partsUploaded: number }>> {
+  const parsed = recordingPartUploadedInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
+  await requireUser();
+  const repo = await getRepo();
+  const job = await repo.getRecordingJob();
+  if (!job || job.id !== parsed.data.jobId || !partUploadAllowed(job, parsed.data.index)) return { ok: false, error: "This recording isn't uploading any more." };
+  const partsUploaded = Math.max(job.partsUploaded, parsed.data.index + 1);
+  await repo.updateRecordingJob(job.id, { partsUploaded, touchedAt: new Date().toISOString() });
+  return { ok: true, partsUploaded };
+}
+
+/** The recording's first parts are uploaded (all of them, or a file's first two): the note is made and writing out starts (6.5 step 3). */
 export async function finishRecordingUpload(raw: unknown): Promise<ActionResult<{ job: RecordingJobView }>> {
   const parsed = recordingJobInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
@@ -219,6 +291,8 @@ export async function finishRecordingUpload(raw: unknown): Promise<ActionResult<
   const job = await repo.getRecordingJob();
   if (!job || job.id !== parsed.data.jobId) return { ok: false, error: "This recording isn't uploading any more." };
   if (job.status !== "uploading") return { ok: true, job: jobView(job) };
+  const uploaded = job.source === "file" ? job.partsUploaded : job.partCount;
+  if (job.source === "file" && uploaded < Math.min(job.partCount, FILE_PARTS_WAITING)) return { ok: false, error: "The recording didn't upload. Try again." };
   if ((await repo.listNotes(job.subjectId)).length >= MAX_NOTES_PER_SUBJECT) {
     await cancelJob(repo, user, job);
     return { ok: false, error: "A subject can hold up to 500 notes." };
@@ -227,12 +301,12 @@ export async function finishRecordingUpload(raw: unknown): Promise<ActionResult<
   const { id } = await repo.createNote(job.subjectId);
   await saveDoc(repo, id, job.subjectId, title, doc);
   const now = new Date().toISOString();
-  if (!(await repo.updateRecordingJob(job.id, { status: "running", noteId: id, partsUploaded: job.partCount, touchedAt: now }, { status: "uploading" }))) {
+  if (!(await repo.updateRecordingJob(job.id, { status: "running", noteId: id, partsUploaded: uploaded, touchedAt: now }, { status: "uploading" }))) {
     await repo.deleteNote(id);
     return { ok: false, error: "This recording isn't uploading any more." };
   }
   safeRevalidate(`/subjects/${job.subjectId}`);
-  return { ok: true, job: jobView({ ...job, status: "running", noteId: id, touchedAt: now }) };
+  return { ok: true, job: jobView({ ...job, status: "running", noteId: id, partsUploaded: uploaded, touchedAt: now }) };
 }
 
 /** Cancel or Stop while preparing or uploading (6.5): nothing saved, the go given back. */
@@ -283,6 +357,8 @@ export type PartResult =
   | { status: "progress"; job: RecordingJobView }
   | { status: "waiting"; job: RecordingJobView }
   | { status: "other_tab"; job: RecordingJobView }
+  /** The next part isn't in Storage yet: the tab with the file uploads it (or the file is asked for again). */
+  | { status: "need_part"; index: number; job: RecordingJobView }
   | { status: "done"; noteId: string; subjectId: string; title: string; durationSec: number; words: number; summary: boolean; points: number; quota: Quota }
   | { status: "stopped" | "gone" | "not_configured" };
 
@@ -303,7 +379,7 @@ type NoteRef = { id: string; subjectId: string; title: string; contentJson: Reco
 export async function runRecordingPart(raw: unknown, signal?: AbortSignal): Promise<ActionResult<{ result: PartResult }>> {
   const parsed = recordingPartInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
-  const { jobId, driver } = parsed.data;
+  const { jobId, driver, previous } = parsed.data;
   const user = await requireUser();
   const repo = await getRepo();
   const out = (r: PartResult) => ({ ok: true as const, result: r });
@@ -311,7 +387,8 @@ export async function runRecordingPart(raw: unknown, signal?: AbortSignal): Prom
 
   const job = await loadRecordingJob(repo, user, now);
   if (!job || job.id !== jobId || job.status === "uploading") return out({ status: "gone" });
-  if (!(await repo.claimRecordingJob(job.id, driver, new Date(now - RECORDING_DRIVER_STALE_MS).toISOString()))) return out({ status: "other_tab", job: jobView(job, now) });
+  const staleBefore = new Date(now - (driverFresh(job, now) && job.waitReason === "allowance" ? ALLOWANCE_DRIVER_STALE_MS : RECORDING_DRIVER_STALE_MS)).toISOString();
+  if (!(await repo.claimRecordingJob(job.id, driver, staleBefore, previous))) return out({ status: "other_tab", job: jobView(job, now) });
   const held: RecordingJob = { ...job, driver, drivenAt: new Date(now).toISOString() };
   if (aiMode() === "off") return out({ status: "not_configured" });
 
@@ -326,9 +403,30 @@ export async function runRecordingPart(raw: unknown, signal?: AbortSignal): Prom
     await endJob(repo, (p) => removeFiles(user, p), user.id, job, "note_gone");
     return out({ status: "stopped" });
   }
-  if (job.status === "summary" || job.partsDone >= job.partCount) return out(await finish(repo, held, note, signal));
-
   const index = job.partsDone;
+  const summarising = job.status === "summary" || index >= job.partCount;
+  // An uploaded file's next part isn't there yet: nothing to lock or send.
+  if (!summarising && index >= job.partsUploaded) return out({ status: "need_part", index, job: jobView(held, now) });
+
+  // One request per part (QA LR-3): a second request for the same part (a duplicated tab, a retry
+  // while the first is still with Groq) waits a moment and reports progress instead of sending it again.
+  if (!(await repo.lockRecordingPart(job.id, index, new Date(now + PART_LOCK_MS).toISOString(), new Date(now).toISOString()))) {
+    await sleep(2000, signal);
+    return out({ status: "progress", job: jobView(held, now) });
+  }
+  const release = () => repo.updateRecordingJob(job.id, { partLockUntil: null }, { partsDone: index }).catch(() => false);
+  try {
+    if (summarising) return out(await finish(repo, held, note, signal));
+    return out(await runPart(repo, user, held, note, index, now, signal));
+  } finally {
+    await release();
+  }
+}
+
+/** Reads, measures and writes out part `index` (the caller holds its lock). */
+async function runPart(repo: Repo, user: CurrentUser, job: RecordingJob, note: NoteRef, index: number, now: number, signal?: AbortSignal): Promise<PartResult> {
+  const held = job;
+  const out = (r: PartResult) => r;
   const startSec = partStarts(job.partSecs)[index] ?? 0;
   const path = recordingPartPath(user.id, job.id, index);
   const budget = appBudget(repo);
@@ -342,7 +440,15 @@ export async function runRecordingPart(raw: unknown, signal?: AbortSignal): Prom
   };
 
   const bytes = await readFile(user, path);
-  if (!bytes || bytes.byteLength === 0) return out(await write({ kind: "failed" }, 0, ""));
+  if (!bytes || bytes.byteLength === 0) {
+    // Missing or unreadable (QA LR-13). A file's part is asked for again from the tab with the file;
+    // a recorded part gets the same 3 tries as a failed send before it's marked.
+    if (job.source === "file") {
+      await repo.updateRecordingJob(job.id, { partsUploaded: index, touchedAt: new Date().toISOString() }, { partsDone: index });
+      return { status: "need_part", index, job: jobView({ ...held, partsUploaded: index }) };
+    }
+    return retryLater();
+  }
   const real = sniffAudio(bytes);
   if (bytes.byteLength > RECORDING_MAX_BYTES || !real) { await drop(); return out(await write({ kind: "failed" }, 0, "")); }
   // The real length, measured before any listening time is spent (RN-1), and the total against the job (6.9).
@@ -390,26 +496,32 @@ async function writePart(repo: Repo, job: RecordingJob, note: NoteRef, p: { inde
     touchedAt: new Date().toISOString(), status: last ? ("summary" as const) : ("running" as const),
   };
   // Only if no other request wrote this part meanwhile.
-  if (!(await repo.updateRecordingJob(job.id, patch, { partsDone: p.index }))) return { status: "progress", job: jobView(job) };
+  if (!(await repo.updateRecordingJob(job.id, { ...patch, partLockUntil: null }, { partsDone: p.index }))) return { status: "progress", job: jobView(job) };
+  // Stopped meanwhile (QA LR-5): the stop has written the note's first line; leave the note alone.
+  const still = await repo.getRecordingJob();
+  if (!still || still.id !== job.id) return { status: "stopped" };
   let doc = appendPart(asLongDoc(note.contentJson), { index: p.index, startSec: p.startSec, outcome: p.outcome });
   doc = withIntro(doc, longIntro(job.name, job.totalSec, { kind: "writing", done: doneNow, total: job.partCount }));
   await saveDoc(repo, note.id, note.subjectId, note.title, doc);
   safeRevalidate(`/subjects/${job.subjectId}`);
   let next: RecordingJob = { ...job, ...patch };
   if ((doneNow % SUMMARY_WINDOW_PARTS === 0 || last) && hasSpeech(windowText)) {
-    const sentences = await summariseWindow(windowText, budget, signal).catch(() => [] as string[]);
-    const summaries = [...job.summaries, ...sentences].slice(0, 80);
-    await repo.updateRecordingJob(job.id, { windowText: "", summaries });
-    next = { ...next, windowText: "", summaries };
+    // Kept for the next window when it can't be summed up now (cancelled by a reload, or the AI failed), QA LR-12.
+    const sentences = await summariseWindow(windowText, budget, signal).catch(() => null);
+    if (sentences?.length) {
+      const summaries = [...job.summaries, ...sentences].slice(0, 80);
+      await repo.updateRecordingJob(job.id, { windowText: "", summaries });
+      next = { ...next, windowText: "", summaries };
+    }
   }
   return { status: "progress", job: jobView(next) };
 }
 
-async function summariseWindow(text: string, budget: ReturnType<typeof appBudget>, signal?: AbortSignal): Promise<string[]> {
+async function summariseWindow(text: string, budget: ReturnType<typeof appBudget>, signal?: AbortSignal): Promise<string[] | null> {
   const chunks = chunkPages([text], { paged: false });
   const picked = fitPassages(chunks.map((c, i) => ({ id: `w-${i}`, text: c.text, page: null })), SUMMARY_MAX_CHARS);
   const res = await runAiTask(windowSummaryTask(toPassages(picked)), budget, { signal });
-  if (!res.ok) return [];
+  if (!res.ok) return null;
   return [...res.value.overview, ...res.value.points].slice(0, WINDOW_SENTENCES);
 }
 
@@ -419,8 +531,10 @@ async function finish(repo: Repo, job: RecordingJob, note: NoteRef, signal?: Abo
   let doc = asLongDoc(note.contentJson);
   const transcript = transcriptOf(doc);
   // From the ~20-minute summaries, or (when none could be made) an even sample of the transcript.
+  // A window that couldn't be summed up (LR-12) is still in windowText: its words go in as they are.
+  const leftover = job.summaries.length && hasSpeech(job.windowText) ? chunkPages([job.windowText], { paged: false }).map((c, i) => ({ id: `w-${i}`, text: c.text, page: null })) : [];
   const source = job.summaries.length
-    ? job.summaries.map((s, i) => ({ id: `s-${i}`, text: s, page: null }))
+    ? [...job.summaries.map((s, i) => ({ id: `s-${i}`, text: s, page: null })), ...leftover]
     : chunkPages([transcript], { paged: false }).map((c, i) => ({ id: `t-${i}`, text: c.text, page: null }));
   let summary: RecordingSummary | null = null;
   let tokens = { input: 0, output: 0 };
@@ -433,10 +547,8 @@ async function finish(repo: Repo, job: RecordingJob, note: NoteRef, signal?: Abo
       throw e;
     }
   }
-  // The job row goes first, so a second request can't write the summary twice.
-  const current = await repo.getRecordingJob();
-  if (!current || current.id !== job.id) return { status: "gone" };
-  await repo.deleteRecordingJob(job.id);
+  // The job row goes first, and only the request that deleted it settles (QA LR-3).
+  if (!(await repo.deleteRecordingJob(job.id))) return { status: "gone" };
   if (summary) doc = withSummary(doc, summary);
   doc = withIntro(doc, longIntro(job.name, job.totalSec, { kind: "done", summarised: !!summary }));
   await saveDoc(repo, note.id, note.subjectId, note.title, doc);
@@ -469,17 +581,8 @@ export async function sweepStaleRecordingJobs(
     if (!job) continue;
     const quiet = Date.now() - Date.parse(job.touchedAt);
     if (job.status === "uploading" ? quiet <= UPLOAD_STALE_MS : quiet <= RECORDING_JOB_STALE_MS) continue;
-    if (job.status === "uploading") {
-      const paths: string[] = [];
-      for (let i = 0; i < job.partCount; i++) paths.push(recordingPartPath(userId, job.id, i));
-      await remove(paths);
-      await repo.deleteRecordingJob(job.id);
-      await repo.settleAi(job.day, "audio", false, 0, 0);
-      await repo.refundAudioSeconds(job.day, job.totalSec);
-    } else {
-      await endJob(repo, remove, userId, job, "stale");
-    }
-    stopped++;
+    const done = job.status === "uploading" ? await cancelJobWith(repo, remove, userId, job) : await endJob(repo, remove, userId, job, "stale");
+    if (done) stopped++;
   }
   return stopped;
 }

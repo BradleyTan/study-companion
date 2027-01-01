@@ -45,7 +45,15 @@ create table public.recording_jobs (
   -- Each part's length in seconds as the browser cut it (a hint; the server measures every part).
   part_secs jsonb not null check (jsonb_typeof(part_secs) = 'array' and octet_length(part_secs::text) <= 2000),
   total_sec integer not null check (total_sec between 1 and 7200),
-  total_bytes bigint not null check (total_bytes between 1 and 314572800),
+  -- 'recorded' (made in StudyNest: every part is uploaded before writing out starts; small Opus/AAC)
+  -- or 'file' (an uploaded file: parts are uploaded just in time, at most 2 waiting in Storage).
+  source text not null default 'recorded' check (source in ('recorded', 'file')),
+  -- An uploaded file's name and size, so Continue on another visit can check it's the same file.
+  file_name text check (char_length(file_name) <= 255),
+  file_size bigint check (file_size between 1 and 4294967296),
+  -- All the parts together (16 parts of under 24 MB at most); a recorded job's parts are all in
+  -- Storage at once, so those are capped lower by the server (JOB_MAX_BYTES).
+  total_bytes bigint not null check (total_bytes between 1 and 402653184),
   parts_uploaded smallint not null default 0 check (parts_uploaded between 0 and part_count),
   parts_done smallint not null default 0 check (parts_done between 0 and part_count),
   part_tries smallint not null default 0 check (part_tries between 0 and 10),
@@ -55,6 +63,8 @@ create table public.recording_jobs (
   -- The tab writing it out (a random id) and when it last asked for a part: one tab at a time.
   driver text check (char_length(driver) <= 64),
   driven_at timestamptz,
+  -- A request is writing out the current part until then (so a part is never sent to Groq twice).
+  part_lock_until timestamptz,
   -- Groq said busy (or the free listening time is used up for today): the next try waits until then.
   wait_until timestamptz,
   wait_reason text check (wait_reason in ('busy', 'allowance')),

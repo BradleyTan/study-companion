@@ -2,12 +2,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { PART_MAX_SEC, RECORDING_LONG_MAX_SEC, RECORDING_MAX_BYTES, RECORDING_MAX_SEC, type Quota } from "@/lib/limits/ai";
+import { FILE_PARTS_WAITING, PART_MAX_SEC, RECORDING_LONG_MAX_SEC, RECORDING_MAX_BYTES, RECORDING_MAX_SEC, type Quota } from "@/lib/limits/ai";
 import { AUDIO_ACCEPT, AUDIO_MIME, audioExtFromMime, audioExtFromName, clockText, defaultRecordingName, nameFromFile, type AudioExt } from "@/lib/recording/audio";
-import { etaText, listeningLeftText, partsText, recordHint, recordLimitSec, spanText, spokenSpan, stoppedAtText, waitText } from "@/lib/recording/long";
+import { creditMs, etaText, listeningLeftText, partsText, recordHint, recordLimitSec, spanText, spokenSpan, stoppedAtText, waitText } from "@/lib/recording/long";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
-  cancelRecordingJob, finishRecordingUpload, recordingPartUpload, recordingState, startRecordingJob, startRecordingUpload, uploadDemoRecording, uploadDemoRecordingPart,
+  cancelRecordingJob, finishRecordingUpload, recordingState, startRecordingJob, startRecordingUpload, uploadDemoRecording,
 } from "@/server/actions/recording";
 import type { RecordingResult } from "@/server/recording";
 import type { RecordingJobView } from "@/server/recording-job";
@@ -18,7 +18,8 @@ import { Dialog } from "../ui/dialog";
 import { ProgressBar } from "../ui/progress-bar";
 import { QuotaChip } from "../ui/quota-chip";
 import { jobMode, useRecordingJob, type DoneInfo } from "./job-provider";
-import { isPhone, prepareParts, type PreparedPart } from "./prepare";
+import { isPhone, prepareParts, sourceFromBlobs, type PartSource } from "./prepare";
+import { uploadPart } from "./upload-part";
 
 // "Notes from a recording" (docs/design/screens/recording-notes.md): record in the browser or pick
 // an audio file, then the server writes out what was said and adds a summary, saved as a new note.
@@ -26,10 +27,12 @@ import { isPhone, prepareParts, type PreparedPart } from "./prepare";
 // parts cut in the browser (section 6), written out by the app shell's driver (job-provider.tsx).
 
 type Supa = { url: string; key: string } | null;
+/** One part of a recording made here (a whole MediaRecorder file). */
+type RecordedPart = { blob: Blob; sec: number };
 /** One file (the one-step flow) or parts (a long recording made in the app, or a long file still to cut). */
 type Clip =
   | { kind: "single"; blob: Blob; ext: AudioExt; durationSec: number; url: string; recorded: boolean }
-  | { kind: "parts"; parts: PreparedPart[]; ext: AudioExt; durationSec: number; recorded: true }
+  | { kind: "parts"; parts: RecordedPart[]; ext: AudioExt; durationSec: number; recorded: true }
   | { kind: "file"; file: File; ext: AudioExt; durationSec: number; recorded: false };
 type Made = Extract<RecordingResult, { status: "made" }>;
 type Extra =
@@ -49,14 +52,16 @@ type Phase =
   | { kind: "made"; result: Made }
   | { kind: "made_long"; result: DoneInfo }
   | { kind: "message"; result: Msg; clip: Clip | null }
-  | { kind: "error"; text: string };
+  /** With the clip, "Try again" goes back to it: an error never throws a recording away (QA LR-1). */
+  | { kind: "error"; text: string; clip?: Clip };
 
 /** MediaRecorder types to try, best first (Safari only records audio/mp4). */
 const RECORDER_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
 /** Voice is fine at 32 kbps: 10 minutes is about 2.4 MB, 2 hours about 29 MB. */
 const RECORD_BITRATE = 32_000;
-/** Each part is uploaded up to 3 times (2 retries by itself, 6.5). */
-const UPLOAD_TRIES = 3;
+
+/** The recorder hands over a chunk each second. */
+const RECORDER_SLICE_MS = 1000;
 
 const canRecord = () => typeof window !== "undefined" && typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 const isLong = (durationSec: number, size: number) => durationSec > RECORDING_MAX_SEC + 0.99 || size > RECORDING_MAX_BYTES;
@@ -138,16 +143,17 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
-  const parts = useRef<PreparedPart[]>([]);
+  const parts = useRef<RecordedPart[]>([]);
   const partStart = useRef(0);
   const recType = useRef<string | undefined>(undefined);
   const stopWhy = useRef<null | "final" | "discard" | "rotate">(null);
   const limit = useRef({ sec: RECORDING_LONG_MAX_SEC, why: "max" as "max" | "today" | "short" });
   const warned = useRef(false);
   const wake = useRef<{ release: () => Promise<void> } | null>(null);
-  const clock = useRef({ started: 0, banked: 0 });
+  // Recorded time, not wall-clock time (QA LR-1): a sleep or a frozen page adds only the audio that arrived.
+  const clock = useRef({ sec: 0, lastTick: 0, dataMs: 0, running: false });
   const abort = useRef<AbortController | null>(null);
-  const longRun = useRef<{ jobId: string; parts: PreparedPart[]; ext: AudioExt; cancelled: boolean } | null>(null);
+  const longRun = useRef<{ jobId: string; source: PartSource; file: boolean; uploadCount: number; cancelled: boolean } | null>(null);
   const { play } = useSound();
   const toast = useActionToast();
   const router = useRouter();
@@ -201,7 +207,17 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     wake.current = null;
   }, []);
 
-  const seconds = useCallback(() => clock.current.banked + (clock.current.started ? (Date.now() - clock.current.started) / 1000 : 0), []);
+  /** Adds the time since the last tick to the recorded time and returns it (seconds). */
+  const seconds = useCallback(() => {
+    const c = clock.current;
+    if (c.running) {
+      const now = Date.now();
+      c.sec += creditMs(now - c.lastTick, c.dataMs) / 1000;
+      c.lastTick = now;
+      c.dataMs = 0;
+    }
+    return c.sec;
+  }, []);
 
   const stopRecording = useCallback((why: "final" | "discard" = "final") => {
     stopWhy.current = why;
@@ -217,7 +233,11 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     const type = recType.current;
     const r = new MediaRecorder(s, type ? { mimeType: type, audioBitsPerSecond: RECORD_BITRATE } : { audioBitsPerSecond: RECORD_BITRATE });
     chunks.current = [];
-    r.ondataavailable = (e) => { if (e.data.size) chunks.current.push(e.data); };
+    r.ondataavailable = (e) => {
+      if (e.data.size) chunks.current.push(e.data);
+      // One chunk a second while recording: proof of recorded time across a long gap between ticks.
+      clock.current.dataMs += RECORDER_SLICE_MS;
+    };
     r.onstop = () => {
       const now = Math.min(limit.current.sec, seconds());
       const ext = audioExtFromMime(r.mimeType || type || "audio/webm") ?? "webm";
@@ -235,7 +255,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
       releaseMic();
       recorder.current = null;
       const total = Math.min(limit.current.sec, seconds());
-      clock.current = { started: 0, banked: 0 };
+      clock.current = { sec: 0, lastTick: 0, dataMs: 0, running: false };
       const got = parts.current;
       parts.current = [];
       if (why === "discard") { stopWhy.current = null; setPhase({ kind: "choose" }); return; }
@@ -255,7 +275,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     };
     r.onerror = () => { if (r.state !== "inactive") r.stop(); };
     recorder.current = r;
-    r.start(1000);
+    r.start(RECORDER_SLICE_MS);
   }, [seconds, releaseMic, play]);
 
   // The clock, a new part every 10 minutes of recorded time, the 5-minute warning and the stop at the limit.
@@ -319,7 +339,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     parts.current = [];
     partStart.current = 0;
     stopWhy.current = null;
-    clock.current = { started: Date.now(), banked: 0 };
+    clock.current = { sec: 0, lastTick: Date.now(), dataMs: 0, running: true };
     try {
       startRecorder();
     } catch {
@@ -343,12 +363,13 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     if (!r) return;
     if (r.state === "recording") {
       r.pause();
-      clock.current = { started: 0, banked: seconds() };
+      seconds();
+      clock.current.running = false;
       setAnnounce("Paused.");
       setPhase({ kind: "recording", paused: true });
     } else if (r.state === "paused") {
       r.resume();
-      clock.current = { ...clock.current, started: Date.now() };
+      clock.current = { ...clock.current, lastTick: Date.now(), dataMs: 0, running: true };
       setAnnounce("Recording again.");
       setPhase({ kind: "recording", paused: false });
     }
@@ -395,7 +416,7 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
 
   async function makeShort(clip: Extract<Clip, { kind: "single" }>, n: string) {
     setPhase({ kind: "making", step: "upload" });
-    const fail = (text: string) => { play("boop"); setPhase({ kind: "error", text }); };
+    const fail = (text: string) => { play("boop"); setPhase({ kind: "error", text, clip }); };
     const started = await startRecordingUpload({ subjectId, ext: clip.ext, size: clip.blob.size }).catch(() => null);
     if (!started) return fail("That upload didn't go through. Check your connection and try again.");
     if (!started.ok) return fail(started.error);
@@ -453,12 +474,12 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
 
   async function makeLong(clip: Exclude<Clip, { kind: "single" }>, n: string) {
     const message = (result: Msg) => { play("boop"); setPhase({ kind: "message", result, clip }); };
-    const fail = (text: string) => { play("boop"); setPhase({ kind: "error", text }); };
-    let prepared = clip.kind === "parts" ? clip.parts : null;
-    let ext = clip.ext;
+    // Never raw validation text, and never a way on that throws the recording away (QA LR-1).
+    const fail = () => { play("boop"); setPhase({ kind: "error", text: "That didn't go through. Check your connection and try again. Your recording is still here.", clip }); };
+    let source: PartSource | null = clip.kind === "parts" ? sourceFromBlobs(clip.parts, clip.ext) : null;
     const ctrl = new AbortController();
     abort.current = ctrl;
-    if (!prepared && clip.kind === "file") {
+    if (!source && clip.kind === "file") {
       setPhase({ kind: "preparing", pct: 0 });
       setLive("Preparing your recording");
       let last = 0;
@@ -470,20 +491,25 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
         if (res.reason === "cancelled") { setPhase({ kind: "ready", clip }); return; }
         return message(res.reason === "bad_file" ? { status: "bad_file", quota: quota! } : { status: "prepare_failed" });
       }
-      prepared = res.parts;
-      ext = res.ext;
+      source = res.source;
     }
-    if (!prepared?.length) return message({ status: "bad_file", quota: quota! });
+    if (!source?.secs.length) return message({ status: "bad_file", quota: quota! });
     if (ctrl.signal.aborted) { setPhase({ kind: "ready", clip }); return; }
-    const started = await startRecordingJob({ subjectId, name: n, ext, parts: prepared.map((p) => ({ sec: p.sec, size: p.blob.size })) }).catch(() => null);
-    if (!started) return fail("That upload didn't go through. Check your connection and try again.");
-    if (!started.ok) return fail(started.error);
+    const file = clip.kind === "file";
+    const started = await startRecordingJob({
+      subjectId, name: n, ext: source.ext, source: file ? "file" : "recorded",
+      ...(file ? { fileName: clip.file.name.slice(0, 255), fileSize: clip.file.size } : {}),
+      parts: source.secs.map((sec, i) => ({ sec, size: source.sizes[i] })),
+    }).catch(() => null);
+    if (!started || !started.ok) return fail();
     const r = started.result;
     setQuota(r.quota);
     if (r.status === "job_running") { setRunningJob(r.job); return message({ status: "job_running", job: r.job }); }
     if (r.status === "audio_limit") { setLeftSec(r.leftSec); return message({ status: "audio_limit", leftSec: r.leftSec, durationSec: clip.durationSec }); }
     if (r.status !== "started") return message({ status: r.status, quota: r.quota });
-    longRun.current = { jobId: r.job.id, parts: prepared, ext, cancelled: false };
+    // A recording made here uploads every part now; a file only its first two, the rest go up just in time (LR-11).
+    const count = source.secs.length;
+    longRun.current = { jobId: r.job.id, source, file, uploadCount: file ? Math.min(count, FILE_PARTS_WAITING) : count, cancelled: false };
     await uploadFrom(0);
   }
 
@@ -491,51 +517,34 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
   async function uploadFrom(from: number) {
     const run = longRun.current;
     if (!run) return;
-    const count = run.parts.length;
-    for (let i = from; i < count; i++) {
+    const count = run.source.secs.length;
+    for (let i = from; i < run.uploadCount; i++) {
       setPhase({ kind: "uploading", index: i, count });
       setLive(`Uploading part ${i + 1} of ${count}`);
-      let ok = false;
-      for (let t = 0; t < UPLOAD_TRIES && !ok && !run.cancelled; t++) ok = await uploadPart(run, i);
+      let blob: Blob | null = null;
+      try { blob = await run.source.get(i); } catch { blob = null; }
+      const ok = !!blob && (await uploadPart(supabase, run.jobId, i, blob, run.source.ext, () => run.cancelled));
       if (run.cancelled) return;
       if (!ok) { play("boop"); setPhase({ kind: "upload_failed", index: i }); return; }
     }
     const fin = await finishRecordingUpload({ jobId: run.jobId }).catch(() => null);
     if (run.cancelled) return;
-    if (!fin || !fin.ok) { play("boop"); setPhase({ kind: "error", text: fin && !fin.ok ? fin.error : "Something went wrong on our side. Try again in a minute." }); return; }
+    if (!fin || !fin.ok) { play("boop"); setPhase({ kind: "upload_failed", index: Math.max(0, run.uploadCount - 1) }); return; }
     abort.current = null;
-    jobs?.drive(fin.job);
+    jobs?.drive(fin.job, run.file ? run.source : undefined);
     setRunningJob(fin.job);
     setPhase({ kind: "writing", jobId: run.jobId });
     router.refresh();
   }
 
-  async function uploadPart(run: NonNullable<typeof longRun.current>, i: number): Promise<boolean> {
-    const blob = run.parts[i].blob;
-    const target = await recordingPartUpload({ jobId: run.jobId, index: i, size: blob.size }).catch(() => null);
-    if (!target?.ok) return false;
-    if (target.upload.mode === "supabase") {
-      if (!supabase) return false;
-      const sb = createSupabaseBrowserClient(supabase.url, supabase.key);
-      const { error } = await sb.storage.from("sources").uploadToSignedUrl(target.upload.path, target.upload.token, blob, { contentType: AUDIO_MIME[run.ext] });
-      // A retry after an upload that did arrive: it's there already, which is fine.
-      return !error || /exists|duplicate/i.test(error.message);
-    }
-    const form = new FormData();
-    form.set("file", blob, `part.${run.ext}`);
-    form.set("jobId", run.jobId);
-    form.set("index", String(i));
-    const res = await uploadDemoRecordingPart(form).catch(() => null);
-    return !!res?.ok;
-  }
-
   /** Cancel / Stop while preparing or uploading: nothing saved, parts deleted, the go given back. */
   async function cancelLong() {
+    // The confirm closes first, so nothing invisible keeps the page inert while the cancel goes (QA LR-9).
+    setConfirm(null);
     abort.current?.abort();
     const run = longRun.current;
-    if (run) { run.cancelled = true; await cancelRecordingJob({ jobId: run.jobId }).catch(() => null); }
     longRun.current = null;
-    setConfirm(null);
+    if (run) { run.cancelled = true; await cancelRecordingJob({ jobId: run.jobId }).catch(() => null); }
     reset();
   }
 
@@ -546,6 +555,8 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
       stopRecording("discard");
     }
     if (phase.kind === "preparing" || phase.kind === "uploading") { setConfirm("upload"); return; }
+    // Closing on an upload that failed gives its go back straight away, so it can't block the next one (QA LR-7).
+    if ((phase.kind === "upload_failed" || phase.kind === "error") && longRun.current) { onClose(); void cancelLong(); return; }
     onClose();
     if (phase.kind !== "making" && phase.kind !== "writing") reset();
     if (phase.kind === "writing") { setPhase({ kind: "choose" }); longRun.current = null; }
@@ -733,7 +744,12 @@ export function RecordingDialog({ subjectId, subjectName, supabase, open, onClos
     body = (
       <>
         <p role="alert" className="error-text">{phase.text}</p>
-        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={close}>Close</Button><Button onClick={reset}>Start again</Button></div>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={close}>Close</Button>
+          {phase.clip
+            ? <Button variant="primary" onClick={() => { const clip = phase.clip!; longRun.current = null; setPhase({ kind: "ready", clip }); }}>Try again</Button>
+            : <Button onClick={reset}>Start again</Button>}
+        </div>
       </>
     );
   }

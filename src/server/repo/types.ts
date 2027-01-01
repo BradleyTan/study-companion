@@ -357,6 +357,11 @@ export type RecordingJob = {
   partSecs: number[];
   totalSec: number;
   totalBytes: number;
+  /** "recorded": made in StudyNest, every part uploaded before writing out; "file": parts uploaded just in time (at most 2 waiting). */
+  source: "recorded" | "file";
+  /** An uploaded file's name and size (to check it's the same file when Continue asks for it again). */
+  fileName: string | null;
+  fileSize: number | null;
   partsUploaded: number;
   partsDone: number;
   /** Failed tries at the current part (busy waits don't count). */
@@ -367,6 +372,8 @@ export type RecordingJob = {
   /** The tab writing it out and when it last asked for a part (one tab at a time). */
   driver: string | null;
   drivenAt: string | null;
+  /** A request is writing out the current part until then. */
+  partLockUntil: string | null;
   waitUntil: string | null;
   waitReason: "busy" | "allowance" | null;
   /** The transcript of the ~20 minutes not yet summed up. */
@@ -376,9 +383,9 @@ export type RecordingJob = {
   touchedAt: string;
   createdAt: string;
 };
-export type NewRecordingJob = Pick<RecordingJob, "subjectId" | "name" | "day" | "partSecs" | "totalSec" | "totalBytes">;
+export type NewRecordingJob = Pick<RecordingJob, "subjectId" | "name" | "day" | "partSecs" | "totalSec" | "totalBytes" | "source" | "fileName" | "fileSize">;
 export type RecordingJobPatch = Partial<Pick<RecordingJob,
-  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "status" | "driver" | "drivenAt" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
+  "noteId" | "partsUploaded" | "partsDone" | "partTries" | "heardSec" | "status" | "driver" | "drivenAt" | "partLockUntil" | "waitUntil" | "waitReason" | "windowText" | "summaries" | "touchedAt">>;
 
 export type ExportBundle = {
   exportedAt: string;
@@ -636,9 +643,15 @@ export interface Repo {
    * can't both write out the same part); false when nothing changed.
    */
   updateRecordingJob(id: string, patch: RecordingJobPatch, expect?: Partial<Pick<RecordingJob, "partsDone" | "partsUploaded" | "status">>): Promise<boolean>;
-  /** Takes the job for this tab when no tab holds it, this tab does, or the holder went quiet before `staleBeforeIso`. */
-  claimRecordingJob(id: string, driver: string, staleBeforeIso: string): Promise<boolean>;
-  deleteRecordingJob(id: string): Promise<void>;
+  /**
+   * Takes the job for this tab when no tab holds it, this tab does, this tab held it before a reload
+   * (`previous`), or the holder went quiet before `staleBeforeIso`.
+   */
+  claimRecordingJob(id: string, driver: string, staleBeforeIso: string, previous?: string): Promise<boolean>;
+  /** Locks part `partsDone` for one request until `untilIso` (atomic); false when another request holds it. */
+  lockRecordingPart(id: string, partsDone: number, untilIso: string, nowIso: string): Promise<boolean>;
+  /** Deletes the job; true only for the one call that actually deleted it (so settling and refunds happen once). */
+  deleteRecordingJob(id: string): Promise<boolean>;
   /** Takes `seconds` of the day's listening time if they fit under `max`; false when they don't. */
   reserveAudioSeconds(day: string, seconds: number, max: number): Promise<boolean>;
   refundAudioSeconds(day: string, seconds: number): Promise<void>;

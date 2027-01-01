@@ -7,6 +7,7 @@ import { ProfileSync } from "@/components/sound-provider";
 import { SignOutButton } from "@/components/sign-out-button";
 import { TimerChip } from "@/components/timer/timer-chip";
 import { TimerProvider } from "@/components/timer/timer-provider";
+import { supabaseConfig } from "@/lib/env";
 import { localWeekStart } from "@/lib/srs/due";
 import { nowMs } from "@/lib/time";
 import { currentJobView } from "@/server/recording-job";
@@ -42,7 +43,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       serverNow={now}
       studyBlocks={studyBlocksSoon(slots, now)}
     >
-      <RecordingJobProvider initialJob={recordingJob}>
+      <RecordingJobProvider initialJob={recordingJob} supabase={supabaseConfig()}>
       <ProfileSync {...profile} />
       <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 border-b-[2.5px] border-ink bg-paper print:hidden">
         <nav aria-label="Main" className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2">

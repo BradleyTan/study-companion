@@ -164,8 +164,8 @@ export function transcriptOf(doc: LongDoc): string {
 }
 
 /** How a long recording is going, as the job strip and the note's status line show it (6.6, 6.7). */
-export type JobMode = "summary" | "waiting" | "here" | "elsewhere" | "paused";
-export type JobFacts = { partsDone: number; partCount: number; leftSec: number; waitSec: number | null; waitReason: "busy" | "allowance" | null; staleInSec: number };
+export type JobMode = "summary" | "waiting" | "here" | "elsewhere" | "paused" | "needs_file";
+export type JobFacts = { partsDone: number; partCount: number; leftSec: number; waitSec: number | null; waitReason: "busy" | "allowance" | null; staleInSec: number; fileName?: string | null };
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1).replace(/\.$/, "");
 
@@ -177,6 +177,7 @@ export function stripText(mode: JobMode, j: JobFacts): { chip: string; line: str
     case "waiting": return { chip: "Waiting", line: j.waitReason === "allowance" ? `${parts} · carrying on tomorrow` : `${parts} · carrying on in about ${waitMinutes(j.waitSec)} min` };
     case "elsewhere": return { chip: "Writing out", line: `${parts} · on another tab` };
     case "paused": return { chip: "Paused", line: `${parts} · carry on within ${Math.max(1, Math.ceil(j.staleInSec / 3600))} h or it stops` };
+    case "needs_file": return { chip: "Paused", line: `${parts} · choose ${j.fileName ?? "the file"} again to carry on` };
     default: return { chip: "Writing out", line: `${parts} · ${lowerFirst(etaText(j.leftSec))}` };
   }
 }
@@ -189,6 +190,21 @@ export function statusLineText(mode: JobMode, j: JobFacts): string {
     case "waiting": return j.waitReason === "allowance" ? "StudyNest's free listening time is used up for today. We'll carry on tomorrow when you open StudyNest." : waitText(j.waitSec);
     case "elsewhere": return `Writing out: ${parts} · on another tab`;
     case "paused": return "Paused: open this page to carry on. It stops if left for a day.";
+    case "needs_file": return `Paused: choose “${j.fileName ?? "the file"}” again to carry on. It stops if left for a day.`;
     default: return `Writing out: ${parts} · ${lowerFirst(etaText(j.leftSec))}`;
   }
+}
+
+/** Tick gaps longer than this mean the computer slept or the page was frozen (a background tab's timers run at least once a minute). */
+export const SLEEP_GAP_MS = 75_000;
+
+/**
+ * Recorded time to add for the gap between two clock ticks (QA LR-1). Up to SLEEP_GAP_MS it's all
+ * recorded (a busy or throttled tab). A longer gap means the laptop slept or the page was frozen and
+ * nothing was recorded, so only the audio that actually arrived counts: `dataMs` is the recorder's
+ * chunks received meanwhile (one per second of recording).
+ */
+export function creditMs(gapMs: number, dataMs: number): number {
+  if (gapMs <= 0) return 0;
+  return gapMs <= SLEEP_GAP_MS ? gapMs : Math.min(gapMs, Math.max(0, dataMs));
 }

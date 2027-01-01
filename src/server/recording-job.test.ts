@@ -79,7 +79,7 @@ describe("starting a long recording", () => {
     expect((await jobs.startRecordingJob({ subjectId, name: "Huge", ext: "mp3", parts: parts(Array(13).fill(600)) }))).toMatchObject({ ok: true, result: { status: "too_long" } });
     expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: parts(Array(17).fill(60)) })).ok).toBe(false);
     expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "exe", parts: parts([600]) })).ok).toBe(false);
-    expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: [{ sec: 700, size: 10 }] })).ok).toBe(false);
+    expect((await jobs.startRecordingJob({ subjectId, name: "x", ext: "mp3", parts: [{ sec: 8000, size: 10 }] })).ok).toBe(false);
     expect(await jobs.startRecordingJob({ subjectId: crypto.randomUUID(), name: "x", ext: "mp3", parts: parts([600]) })).toEqual({ ok: false, error: "Subject not found." });
   });
 
@@ -102,11 +102,11 @@ describe("starting a long recording", () => {
     expect(await repo.audioSecondsUsed(day())).toBe(0);
   });
 
-  it("an upload left behind for 10 minutes is cancelled the next time the student comes back", async () => {
+  it("an upload left behind for 30 minutes is cancelled the next time the student comes back", async () => {
     const subjectId = await setup();
     const s = await jobs.startRecordingJob({ subjectId, name: "L", ext: "wav", parts: parts([600, 300]) });
     if (!s.ok || s.result.status !== "started") throw new Error();
-    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 11 * 60_000).toISOString();
+    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 31 * 60_000).toISOString();
     expect((await jobs.recordingState()).job).toBeNull();
     expect(await repo.aiUsageCount(day(), "audio")).toBe(0);
   });
@@ -176,11 +176,14 @@ describe("writing out part by part", () => {
     expect((await repo.getNote(job.noteId!))!.contentText).toContain("⏱ 0:30 (this part was past the recording's length)");
   });
 
-  it("a missing or unreadable part is marked and the job carries on", async () => {
+  it("a missing part gets 3 tries (QA LR-13), an unreadable one is marked at once, and the job carries on", async () => {
     const subjectId = await setup();
     const job = await started(subjectId, [30, 30, 30], [30]);
     store.files.set(recordingPartPath(repo.userId, job.id, 2), new TextEncoder().encode("not audio at all, just text"));
     await part(job.id);
+    await part(job.id);
+    await part(job.id);
+    expect((await repo.getRecordingJob())!.partsDone).toBe(1);
     await part(job.id);
     await part(job.id);
     const text = (await repo.getNote(job.noteId!))!.contentText;
@@ -292,5 +295,116 @@ describe("short recordings and the daily listening time", () => {
     store.files.set(recordingPath(repo.userId), wav(90));
     const refused = await makeRecordingNote({ subjectId, name: "Two" });
     expect(refused).toMatchObject({ ok: true, result: { status: "audio_limit", leftSec: 60, quota: { used: 1 } } });
+  });
+});
+
+describe("fixes after QA (LR-1, LR-3, LR-7, LR-11, LR-12, LR-13)", () => {
+  /** An uploaded file: the first two parts go up, then writing out starts. */
+  async function fileJob(subjectId: string, secs: number[]) {
+    const s = await jobs.startRecordingJob({ subjectId, name: "File", ext: "wav", source: "file", fileName: "lecture.wav", fileSize: 12_345_678, parts: parts(secs) });
+    if (!s.ok || s.result.status !== "started") throw new Error(JSON.stringify(s));
+    const id = s.result.job.id;
+    return { id, upload: async (i: number, sec: number) => {
+      const up = await jobs.recordingPartUpload({ jobId: id, index: i, size: 1000 });
+      if (!up.ok) return up;
+      store.files.set(recordingPartPath(repo.userId, id, i), wav(sec));
+      return jobs.recordingPartUploaded({ jobId: id, index: i });
+    } };
+  }
+
+  it("LR-11: a file's parts go up just in time, at most 2 waiting in Storage", async () => {
+    const subjectId = await setup();
+    const { id, upload } = await fileJob(subjectId, [30, 30, 30, 30]);
+    expect(await upload(0, 30)).toMatchObject({ ok: true, partsUploaded: 1 });
+    expect(await jobs.finishRecordingUpload({ jobId: id })).toMatchObject({ ok: false });
+    expect(await upload(1, 30)).toMatchObject({ ok: true, partsUploaded: 2 });
+    // A third part would make 3 waiting.
+    expect(await upload(2, 30)).toMatchObject({ ok: false });
+    const fin = await jobs.finishRecordingUpload({ jobId: id });
+    expect(fin).toMatchObject({ ok: true, job: { source: "file", partsUploaded: 2, fileName: "lecture.wav", fileSize: 12_345_678 } });
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 1 } } });
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 2 } } });
+    // Part 3 isn't there yet: the tab with the file is asked for it.
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "need_part", index: 2 } });
+    expect(await upload(2, 30)).toMatchObject({ ok: true });
+    expect(await upload(3, 30)).toMatchObject({ ok: true });
+    expect(await upload(0, 30)).toMatchObject({ ok: false });
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 3 } } });
+  });
+
+  it("LR-11: a recording made here is capped at JOB_MAX_BYTES in Storage; a file isn't", async () => {
+    const subjectId = await setup();
+    const big = Array(12).fill(0).map(() => ({ sec: 600, size: 9_000_000 }));
+    expect(await jobs.startRecordingJob({ subjectId, name: "R", ext: "webm", parts: big })).toMatchObject({ ok: true, result: { status: "too_long" } });
+    expect(await jobs.startRecordingJob({ subjectId, name: "F", ext: "mp3", source: "file", fileName: "f.mp3", fileSize: 108_000_000, parts: big })).toMatchObject({ ok: true, result: { status: "started" } });
+  });
+
+  it("LR-13: a file part missing from Storage is asked for again, not marked as failed", async () => {
+    const subjectId = await setup();
+    const { id, upload } = await fileJob(subjectId, [30, 30]);
+    await upload(0, 30);
+    await upload(1, 30);
+    await jobs.finishRecordingUpload({ jobId: id });
+    store.files.delete(recordingPartPath(repo.userId, id, 0));
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "need_part", index: 0, job: { partsUploaded: 0 } } });
+    await upload(0, 30);
+    expect(await part(id)).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 1 } } });
+    expect((await repo.getNote((await repo.getRecordingJob())!.noteId!))!.contentText).not.toContain("couldn't write out");
+  });
+
+  it("LR-1: a part claimed longer than a part may be is capped, not refused; the server measures it", async () => {
+    const subjectId = await setup();
+    const s = await jobs.startRecordingJob({ subjectId, name: "Slept", ext: "webm", parts: [{ sec: 1500, size: 50_000 }, { sec: 30, size: 5000 }] });
+    expect(s).toMatchObject({ ok: true, result: { status: "started", job: { partSecs: [675, 30], totalSec: 705 } } });
+  });
+
+  it("LR-7: a new long recording replaces an upload nobody carried on with; a fresh one still blocks", async () => {
+    const subjectId = await setup();
+    const a = await jobs.startRecordingJob({ subjectId, name: "First", ext: "wav", parts: parts([600, 60]) });
+    if (!a.ok || a.result.status !== "started") throw new Error();
+    expect(await jobs.startRecordingJob({ subjectId, name: "Second", ext: "wav", parts: parts([600, 60]) })).toMatchObject({ ok: true, result: { status: "job_running" } });
+    store.recordingJobs.get(repo.userId)!.touchedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+    expect(await jobs.startRecordingJob({ subjectId, name: "Second", ext: "wav", parts: parts([600, 60]) })).toMatchObject({ ok: true, result: { status: "started", job: { name: "Second" } } });
+    // The replaced upload's go went back: one go in use.
+    expect(await repo.aiUsageCount(day(), "audio")).toBe(1);
+  });
+
+  it("LR-3: a reload carries on with a new page id via `previous`; another tab's id still waits", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30]);
+    await part(job.id, driver);
+    const reloaded = "44444444-4444-4444-8444-444444444444";
+    expect(await jobs.runRecordingPart({ jobId: job.id, driver: reloaded })).toMatchObject({ ok: true, result: { status: "other_tab" } });
+    expect(await jobs.runRecordingPart({ jobId: job.id, driver: reloaded, previous: driver })).toMatchObject({ ok: true, result: { status: "progress", job: { partsDone: 2 } } });
+    expect(await part(job.id, driver)).toMatchObject({ ok: true, result: { status: "other_tab" } });
+  });
+
+  it("LR-4: Stop twice at once refunds once", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30]);
+    await part(job.id);
+    const before = await repo.audioSecondsUsed(day());
+    await Promise.all([jobs.stopRecordingJob({ jobId: job.id }), jobs.stopRecordingJob({ jobId: job.id })]);
+    expect(before - (await repo.audioSecondsUsed(day()))).toBe(60);
+  });
+
+  it("LR-12: a window summary that can't be made keeps its words for the next window", async () => {
+    const subjectId = await setup();
+    const job = await started(subjectId, [30, 30, 30, 30]);
+    // Groq hears the parts, but the summary model fails (500, and no Cloudflare fallback is set up).
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/audio/transcriptions")) {
+        const text = "An enzyme is a protein that speeds up a reaction in the cell.";
+        return new Response(JSON.stringify({ text, duration: 30, segments: [{ start: 0, end: 30, text, no_speech_prob: 0.01, avg_logprob: -0.1 }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 500 });
+    }));
+    await part(job.id);
+    await part(job.id);
+    const j = (await repo.getRecordingJob())!;
+    expect(j.partsDone).toBe(2);
+    expect(j.summaries).toEqual([]);
+    expect(j.windowText).toContain("An enzyme is a protein");
   });
 });

@@ -833,7 +833,7 @@ export function demoRepo(userId: string): Repo {
       const t = now();
       const job: Owned<RecordingJob> = {
         ...clone(input), userId, id: crypto.randomUUID(), noteId: null, partCount: input.partSecs.length, partsUploaded: 0, partsDone: 0, partTries: 0, heardSec: 0,
-        status: "uploading", driver: null, drivenAt: null, waitUntil: null, waitReason: null, windowText: "", summaries: [], touchedAt: t, createdAt: t,
+        status: "uploading", driver: null, drivenAt: null, partLockUntil: null, waitUntil: null, waitReason: null, windowText: "", summaries: [], touchedAt: t, createdAt: t,
       };
       store.recordingJobs.set(userId, job);
       return strip(job);
@@ -847,16 +847,25 @@ export function demoRepo(userId: string): Repo {
       store.recordingJobs.set(userId, next);
       return true;
     },
-    async claimRecordingJob(id, driver, staleBeforeIso) {
+    async claimRecordingJob(id, driver, staleBeforeIso, previous) {
       const j = own(store.recordingJobs.get(userId));
       if (!j || j.id !== id) return false;
-      if (j.driver && j.driver !== driver && j.drivenAt && j.drivenAt >= staleBeforeIso) return false;
+      if (j.driver && j.driver !== driver && j.driver !== previous && j.drivenAt && j.drivenAt >= staleBeforeIso) return false;
       Object.assign(j, { driver, drivenAt: now() });
+      return true;
+    },
+    async lockRecordingPart(id, partsDone, untilIso, nowIso) {
+      const j = own(store.recordingJobs.get(userId));
+      if (!j || j.id !== id || j.partsDone !== partsDone) return false;
+      if (j.partLockUntil && j.partLockUntil >= nowIso) return false;
+      j.partLockUntil = untilIso;
       return true;
     },
     async deleteRecordingJob(id) {
       const j = own(store.recordingJobs.get(userId));
-      if (j && j.id === id) store.recordingJobs.delete(userId);
+      if (!j || j.id !== id) return false;
+      store.recordingJobs.delete(userId);
+      return true;
     },
     async reserveAudioSeconds(day, seconds, max) {
       const key = `${userId}|${day}`;
